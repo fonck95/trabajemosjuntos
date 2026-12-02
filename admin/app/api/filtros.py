@@ -9,6 +9,11 @@ MongoDB, y el alcance de cada usuario.
   asignación (toda la base, con el presupuesto diario).
 * `estricta=1` (`Filtros._estricta`, lo pone la ruta) es la búsqueda del asistente (`q_estricta`): las palabras de `q`
   casan solo con el nombre y un número, solo entero. La interfaz no lo manda y busca como siempre.
+* `fuente` admite tres clases de valor: una fuente (`tramites`, `cedulas`, `general`, `planilla`, `reunion`, `manual`:
+  las fichas que la tienen, estén o no en otras), `ambas` (en trámites y en la base con cédula) y una clase de origen
+  de `modelo.CLASES_ORIGEN` (`varias`, `solo_tramites`, `solo_cedulas`, `solo_general`, `solo_planilla`, `sistema`),
+  que parten la base: cada ficha está en una sola, la que dice `modelo.clase_origen`. Un valor desconocido no filtra.
+  P y C reciben 403 con los de `FUENTES_VEDADAS`.
 * `cambio_desde` / `cambio_hasta` (días AAAA-MM-DD, hora de Colombia, los dos incluidos) con `cambio_tipo` y
   `cambio_por`: las fichas **registradas** (`creado`: `creado_en` en el rango), las **modificadas** (`actualizado`:
   tuvieron un cambio en el rango que no es su propio registro) o las dos cosas (`cualquiera`, el de defecto). Con solo
@@ -45,6 +50,9 @@ SIN_CAMPOS = ("cedula", "telefono", "sexo", "edad", "lugar", "puesto", "mesa", "
 # Parámetros que P y C no pueden usar (3.6): darían listas políticas, de menores o de la actividad de otros
 VEDADOS = ("poligono", "ids", "lista", "lider", "tipo", "lider_id", "varios_lideres", "sin_lider", "intervenida_en",
            "creado_por", "actualizado_por", "menor", "cambio_tipo", "cambio_desde", "cambio_hasta", "cambio_por")
+# Valores de `fuente` que P y C tampoco pueden usar: las bases políticas y lo que dice si alguien está o no en ellas
+# («ambas» y las clases de origen de `modelo.CLASES_ORIGEN`: «solo en trámites» es también «no está en la de cédulas»)
+FUENTES_VEDADAS = ("cedulas", "general", "ambas", *modelo.CLASES_ORIGEN)
 # `cambio_tipo`: qué cuenta como cambio en `cambio_desde`/`cambio_hasta`
 CAMBIO_TIPOS = ("cualquiera", "creado", "actualizado")
 # Entradas de la auditoría sobre una persona que no la cambian (verla no es modificarla)
@@ -486,6 +494,8 @@ def filtro(f: Filtros, hoy: date | None = None) -> dict:
         y.append({"fuentes": {"$all": ["tramites", "cedulas"]}})
     elif f.fuente in ("tramites", "cedulas", "general", "reunion", "manual", "planilla"):
         y.append({"fuentes": f.fuente})
+    elif f.fuente in modelo.CLASES_ORIGEN:  # la partición por origen: cada ficha está en una sola clase
+        y.append(modelo.filtro_origen(f.fuente))
     if f.lista:
         y.append({"listas": f.lista})
     if f.etiqueta:
@@ -670,7 +680,7 @@ def exigir_permitidos(db: Database, quien: Any, f: Filtros) -> None:
         v = getattr(f, p)
         if v is not None and v != "":
             raise _prohibido(f"Su rol no permite filtrar por «{p}»")
-    if f.fuente in ("cedulas", "general", "ambas"):
+    if f.fuente in FUENTES_VEDADAS:
         raise _prohibido("Su rol no permite filtrar por esa fuente")
     if f.etiqueta and f.etiqueta in proyeccion.etiquetas_sensibles(db):
         raise _prohibido("Su rol no permite filtrar por esa etiqueta")

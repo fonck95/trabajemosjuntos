@@ -102,7 +102,10 @@ def test_parametros_vedados(sesion, como):
         p = como(rol)
         for params in ({"poligono": "-73.92,7.0;-73.90,7.0;-73.90,7.01"}, {"ids": "1,2"}, {"lista": "Lista A"},
                        {"lider": 1}, {"fuente": "cedulas"}, {"fuente": "ambas"}, {"etiqueta": sens},
-                       {"creado_por": 0}, {"actualizado_por": 0}, {"menor": 1}, {"menor": 0}):
+                       {"creado_por": 0}, {"actualizado_por": 0}, {"menor": 1}, {"menor": 0},
+                       # Las clases de origen (`modelo.CLASES_ORIGEN`): dicen si está o no en una base política
+                       {"fuente": "varias"}, {"fuente": "solo_tramites"}, {"fuente": "solo_cedulas"},
+                       {"fuente": "solo_general"}, {"fuente": "solo_planilla"}, {"fuente": "sistema"}):
             r = p.get("/api/personas", params=params)
             assert r.status_code == 403 and r.json()["detail"]["codigo"] == "permiso", params
         assert p.get("/api/personas", params={"etiqueta": agua}).status_code == 200

@@ -1103,6 +1103,47 @@ def puede_reemplazar(guardada: str | None, entrante: str) -> bool:
     return guardada is not None and guardada not in PROTEGIDAS and CONFIANZA.get(guardada, 4) < CONFIANZA.get(entrante, 0)
 
 
+# ───────────────────────────── Origen de la ficha: en qué bases está ─────────────────────────────
+
+# Las bases que entran por una importación. Las otras fuentes de una ficha (`reunion`, `manual`) son altas del sistema
+IMPORTADAS = ("tramites", "cedulas", "general", "planilla")
+# Las clases de origen, con su nombre legible y en el orden de las leyendas y los reportes. Son una partición: cada
+# ficha cae en una sola (`clase_origen`). También son valores del filtro `fuente` (`filtro_origen`, api/filtros.py),
+# vedados a planilleros y consultores porque dicen si la persona está o no en una base política
+CLASES_ORIGEN = {
+    "varias": "En varias bases", "solo_tramites": "Solo en Trámites", "solo_cedulas": "Solo en la base con cédula",
+    "solo_general": "Solo en la base general", "solo_planilla": "Solo en planilla de campo",
+    "sistema": "Creada en el sistema",
+}
+
+
+def clase_origen(fuentes: Any) -> str:
+    """Clase de origen de una ficha (una clave de `CLASES_ORIGEN`) según su lista `fuentes`, cuya primera entrada es la
+    de su creación: `sistema` si no la creó una importación (una reunión, un alta a mano o sin fuentes); si no,
+    `varias` con dos o más bases importadas distintas y `solo_<base>` con una sola. Las fuentes del sistema que se
+    sumen después a una ficha importada no cambian su clase."""
+    fs = fuentes if isinstance(fuentes, (list, tuple)) else []
+    if not fs or fs[0] not in IMPORTADAS:
+        return "sistema"
+    bases = [b for b in IMPORTADAS if b in fs]
+    return "varias" if len(bases) > 1 else f"solo_{bases[0]}"
+
+
+def filtro_origen(clase: str) -> dict:
+    """Gemelo de `clase_origen` en consulta: las fichas de esa clase (ValueError si no es una de `CLASES_ORIGEN`).
+    `fuentes.0` es la fuente de creación; lo demás compara la lista entera, que es lo que usa el índice de `fuentes`."""
+    importada = {"fuentes.0": {"$in": list(IMPORTADAS)}}
+    if clase == "sistema":
+        return {"fuentes.0": {"$nin": list(IMPORTADAS)}}
+    if clase == "varias":
+        pares = [[a, b] for i, a in enumerate(IMPORTADAS) for b in IMPORTADAS[i + 1:]]
+        return {**importada, "$or": [{"fuentes": {"$all": par}} for par in pares]}
+    base = clase[len("solo_"):] if clase.startswith("solo_") else None
+    if base not in IMPORTADAS:
+        raise ValueError(clase)
+    return {"$and": [importada, {"fuentes": base}, {"fuentes": {"$nin": [b for b in IMPORTADAS if b != base]}}]}
+
+
 # ───────────────────────────── Votación desde un texto ─────────────────────────────
 
 def armar_votacion(puesto: Any, mesa: Any, puestos: Iterable[dict], *, fuente: str, eleccion: str | None,
