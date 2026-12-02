@@ -1,0 +1,159 @@
+"""Registradas y modificadas: el resumen de lo que el equipo le hizo a las fichas (`GET /api/personas/actividad`).
+
+Lo usan la barra «Registradas y modificadas» de Habitantes y la tarjeta «Actividad del equipo» del Panel (A y K), para
+no tener que ir a Usuarios a ver cuántas fichas se registraron o cambiaron y, sobre todo, cuáles. Cada cifra es la
+cantidad de personas que la lista de Habitantes muestra con el mismo filtro (`cambio_tipo`, `cambio_desde`,
+`cambio_hasta` y `cambio_por` de `api/filtros.py`): se cuenta con esa misma consulta, así que el número y la lista que
+abre no pueden diferir.
+
+* `periodos`: hoy, ayer, los últimos 7 días y los últimos 30 (días de Colombia, incluidos).
+* `serie`: los últimos `DIAS_SERIE` días, uno por uno, para la gráfica del Panel.
+* `usuarios`: quién registró y quién modificó en el periodo pedido (por defecto, hoy), de más a menos. Lo cargado de
+  una planilla es de quien la capturó, como en los indicadores de Usuarios.
+
+Una persona modificada dos días cuenta en los dos: la serie no suma al total del periodo. Y una ficha registrada y
+luego modificada por la misma persona cuenta en las dos columnas.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from datetime import date, datetime, timedelta, timezone
+
+from pymongo.database import Database
+
+from . import modelo
+from .api import filtros as F
+
+DIAS_SERIE = 14
+# (clave, días hacia atrás del primer día, días hacia atrás del último)
+PERIODOS = (("hoy", 0, 0), ("ayer", 1, 1), ("7d", 6, 0), ("30d", 29, 0))
+MAX_DIAS = 366
+
+
+def contar(db: Database, tipo: str, desde: str | None, hasta: str | None, por: int | None = None) -> int:
+    """Cuántas personas lista Habitantes con ese filtro de cambio (y los de defecto: las vigentes)."""
+    f = F.preparar(db, F.Filtros(cambio_tipo=tipo, cambio_desde=desde, cambio_hasta=hasta, cambio_por=por))
+    return db.personas.count_documents(F.filtro(f))
+
+
+def _inicio(d: date) -> str:
+    """El comienzo del día `d` de Colombia, en UTC ISO (como se guardan `creado_en` y `ts`)."""
+    return datetime.combine(d, datetime.min.time(), modelo.ZONA).astimezone(timezone.utc).isoformat()
+
+
+def serie(db: Database, hoy: date, dias: int = DIAS_SERIE) -> list[dict]:
+    """Registradas y modificadas de cada uno de los últimos `dias` días. Con las mismas reglas que el filtro de
+    Habitantes para un solo día (`filtros.filtro_cambio` y `filtros.modificadas`), pero en pocas consultas: se traen los
+    instantes del tramo y se reparten por día aquí, comparando los textos ISO con los mismos límites."""
+    primero = hoy - timedelta(days=dias - 1)
+    cortes = [_inicio(primero + timedelta(days=i)) for i in range(dias + 1)]  # el comienzo de cada día y el fin
+    ini, fin = cortes[0], cortes[-1]
+    base = F.filtro(F.preparar(db, F.Filtros()))  # activas y vigentes: lo que la lista muestra sin más filtros
+
+    def dia_de(ts: str) -> int | None:
+        i = bisect_right(cortes, ts) - 1
+        return i if 0 <= i < dias else None
+
+    registradas = [0] * dias
+    for p in db.personas.find({"$and": [base, {"creado_en": {"$gte": ini, "$lt": fin}}]}, {"creado_en": 1}):
+        i = dia_de(p["creado_en"])
+        if i is not None:
+            registradas[i] += 1
+
+    # Modificadas: el último cambio auditado de cada ficha en cada día…
+    ultimo: dict[tuple[int, int], str] = {}
+    for a in db.auditoria.find({"entidad": "persona", "ts": {"$gte": ini, "$lt": fin},
+                                "accion": {"$nin": [*F.LECTURAS_AUDITADAS, "crear"]}}, {"entidad_id": 1, "ts": 1}):
+        pid, ts = a.get("entidad_id"), a.get("ts")
+        i = dia_de(ts) if isinstance(ts, str) else None
+        if isinstance(pid, int) and i is not None and ts > ultimo.get((pid, i), ""):
+            ultimo[(pid, i)] = ts
+    por_dia: list[set[int]] = [set() for _ in range(dias)]
+    if ultimo:
+        from .db import _raices_activas
+        ids = sorted({pid for pid, _ in ultimo})
+        altas = {p["_id"]: F._instante(p.get("creado_en")) for p in db.personas.find({"_id": {"$in": ids}},
+                                                                                 {"creado_en": 1})}
+        raices = {i: r for i, (r, _) in _raices_activas(db, ids).items()}
+        for (pid, i), ts in ultimo.items():
+            if pid not in altas:
+                continue
+            alta, cambio = altas[pid], F._instante(ts)
+            if alta is None or cambio is None or cambio - alta > F.MARGEN_ALTA:
+                por_dia[i].add(pid)
+                if pid in raices:
+                    por_dia[i].add(raices[pid])
+    # … y lo que cambió sin entrada propia (una importación): `actualizado_en` ese día, creada antes de ese día
+    for p in db.personas.find({"actualizado_en": {"$gte": ini, "$lt": fin}}, {"creado_en": 1, "actualizado_en": 1}):
+        i = dia_de(p["actualizado_en"])
+        if i is not None and (p.get("creado_en") is None or p["creado_en"] < cortes[i]):
+            por_dia[i].add(p["_id"])
+    todas = sorted(set().union(*por_dia))
+    validas = {p["_id"] for p in db.personas.find({"$and": [base, {"_id": {"$in": todas}}]}, {"_id": 1})} if todas else set()
+    return [{"dia": (primero + timedelta(days=i)).isoformat(), "registradas": registradas[i],
+             "modificadas": len(por_dia[i] & validas)} for i in range(dias)]
+
+
+def _autores(db: Database, ini: str, fin: str) -> list[int]:
+    """Quiénes pudieron registrar o modificar una ficha en el tramo: los que tienen una entrada sobre una persona en la
+    auditoría (o capturaron una planilla) y los que figuran como autor en una ficha creada o actualizada entonces."""
+    rango = {"$gte": ini, "$lt": fin}
+    uids: set = set()
+    cond = {"entidad": "persona", "ts": rango, "accion": {"$nin": list(F.LECTURAS_AUDITADAS)}}
+    uids.update(db.auditoria.distinct("uid", cond))
+    uids.update(db.auditoria.distinct("capturado_por", cond))
+    uids.update(db.personas.distinct("creado_por.uid", {"creado_en": rango}))
+    uids.update(db.personas.distinct("creado_por.capturado_por", {"creado_en": rango}))
+    uids.update(db.personas.distinct("actualizado_por.uid", {"actualizado_en": rango}))
+    return sorted(u for u in uids if isinstance(u, int) and not isinstance(u, bool))
+
+
+def por_usuario(db: Database, desde: str, hasta: str, admin: str | None = None) -> list[dict]:
+    """Registradas y modificadas por cada persona del equipo entre `desde` y `hasta`, de más a menos. `admin`: el
+    nombre de usuario del administrador (su uid es 0 y no está en `usuarios`)."""
+    ini, fin = F.rango_cambio(desde, hasta)
+    uids = _autores(db, ini, fin)
+    conocidos = {u["_id"]: u for u in db.usuarios.find({"_id": {"$in": uids}}, {"usuario": 1, "nombre": 1, "rol": 1})}
+    out = []
+    for uid in uids:
+        r, m = contar(db, "creado", desde, hasta, uid), contar(db, "actualizado", desde, hasta, uid)
+        if not r and not m:
+            continue
+        u = conocidos.get(uid) or {}
+        es_admin = uid == 0
+        out.append({"uid": uid, "usuario": u.get("usuario") or (admin if es_admin else None) or f"usuario {uid}",
+                    "nombre": u.get("nombre") or ("Administrador" if es_admin else None),
+                    "rol": u.get("rol") or ("admin" if es_admin else None), "registradas": r, "modificadas": m})
+    out.sort(key=lambda x: (-(x["registradas"] + x["modificadas"]), x["usuario"]))
+    return out
+
+
+def resumen(db: Database, desde: str | None = None, hasta: str | None = None, admin: str | None = None,
+            hoy: date | None = None) -> dict:
+    """El cuerpo de `GET /api/personas/actividad` (ver el docstring del módulo). 422 si el periodo está mal escrito, al
+    revés o pasa de `MAX_DIAS` días."""
+    from fastapi import HTTPException
+    hoy = hoy or modelo.hoy_local()
+    d, h = F._dia(desde, "Desde") or hoy, F._dia(hasta, "Hasta") or hoy
+    if desde and not hasta:
+        h = max(d, hoy)
+    if hasta and not desde:
+        d = h
+    if d > h:
+        raise HTTPException(422, "La fecha «desde» va después de la fecha «hasta»")
+    if (h - d).days >= MAX_DIAS:
+        raise HTTPException(422, f"El periodo no puede pasar de {MAX_DIAS} días")
+    periodos = []
+    for clave, atras_desde, atras_hasta in PERIODOS:
+        pd, ph = (hoy - timedelta(days=atras_desde)).isoformat(), (hoy - timedelta(days=atras_hasta)).isoformat()
+        periodos.append({"clave": clave, "desde": pd, "hasta": ph, "registradas": contar(db, "creado", pd, ph),
+                         "modificadas": contar(db, "actualizado", pd, ph)})
+    ds, hs = d.isoformat(), h.isoformat()
+    igual = next((p for p in periodos if p["desde"] == ds and p["hasta"] == hs), None)
+    return {
+        "hoy": hoy.isoformat(), "periodos": periodos, "serie": serie(db, hoy),
+        "detalle": {"desde": ds, "hasta": hs,
+                    "registradas": igual["registradas"] if igual else contar(db, "creado", ds, hs),
+                    "modificadas": igual["modificadas"] if igual else contar(db, "actualizado", ds, hs),
+                    "usuarios": por_usuario(db, ds, hs, admin)},
+    }

@@ -90,6 +90,19 @@ SUGERENCIAS = {
                   "Busca a una persona por su nombre."],
 }
 SUGERENCIAS["coordinador"] = SUGERENCIAS["admin"]
+# Las que van con la sección abierta (las claves `nav` del menú, y «ficha» o «reunion» con una abierta): la bienvenida
+# las pone primero, antes de las del rol. Como aquellas, solo lo que ese rol puede pedir con los ajustes por defecto
+SUGERENCIAS_VISTA = {
+    "admin": {
+        "personas": ["¿Qué fichas se registraron y se modificaron hoy, y quién lo hizo?",
+                     "Abre en Habitantes las fichas registradas esta semana."],
+        "ficha": ["¿Qué datos le faltan a la ficha que tengo abierta?"],
+        "usuarios": ["¿Cómo va el equipo este mes: quién registró y actualizó más fichas?"],
+        "reuniones": ["¿Qué reuniones tenemos esta semana?"],
+    },
+    "planillero": {"reuniones": ["¿Qué reuniones tenemos esta semana?"]},
+}
+SUGERENCIAS_VISTA["coordinador"] = SUGERENCIAS_VISTA["admin"]
 
 # El 503 de un turno sin proveedor del modelo (sin nombres de variables: lo ve quien conversa)
 SIN_CONFIGURAR = {"codigo": "sin_configurar", "mensaje": "El asistente no está conectado a un modelo: el administrador "
@@ -302,3 +315,8 @@ def sugerencias(rol: str | None, ajustes: dict | None = None, *, planillas: bool
     if ajustes is not None and not usa_politicos(ajustes, "chat"):
         out = [s for s in out if s != SUGERENCIA_POLITICA]
     return out if planillas else [s for s in out if s != SUGERENCIA_PLANILLAS]
+
+
+def sugerencias_vista(rol: str | None) -> dict[str, list[str]]:
+    """Las preguntas de la bienvenida propias de cada sección para ese rol: `{sección: [frases]}` (una copia)."""
+    return {vista: list(frases) for vista, frases in SUGERENCIAS_VISTA.get(rol or "", {}).items()}

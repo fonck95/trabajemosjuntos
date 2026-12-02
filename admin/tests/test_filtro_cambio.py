@@ -1,6 +1,8 @@
 """Filtro por fecha de creación o modificación (`cambio_tipo`, `cambio_desde`, `cambio_hasta`, `api/filtros.py`): en el
 directorio y en la exportación a Excel, con las columnas «Creada el» y «Última actualización». «Modificada» cuenta
-`actualizado_en` y cualquier cambio que quedó en la auditoría ese día (no las lecturas); los días son de Colombia."""
+`actualizado_en` (si la ficha ya existía) y cualquier cambio que quedó en la auditoría ese día (no las lecturas ni el
+propio registro: una ficha recién creada y sin tocar está en «creadas», no en «modificadas»); los días son de Colombia.
+Quién lo hizo (`cambio_por`) y el resumen, en tests/test_actividad_fichas.py."""
 import io
 
 import openpyxl
@@ -50,8 +52,8 @@ def test_un_dia_creadas_o_modificadas(sesion, fichas):
     f = fichas
     assert _ids(sesion, cambio_desde=DIA, cambio_hasta=DIA) == {f["nueva"], f["editada"], f["auditada"], f["noche"]}
     assert _ids(sesion, cambio_tipo="creado", cambio_desde=DIA, cambio_hasta=DIA) == {f["nueva"], f["noche"]}
-    assert _ids(sesion, cambio_tipo="actualizado", cambio_desde=DIA, cambio_hasta=DIA) == {
-        f["nueva"], f["editada"], f["auditada"], f["noche"]}
+    # Modificadas: las que ya existían y cambiaron ese día; las que solo se crearon no
+    assert _ids(sesion, cambio_tipo="actualizado", cambio_desde=DIA, cambio_hasta=DIA) == {f["editada"], f["auditada"]}
 
 
 def test_rangos_abiertos_y_fechas_invalidas(sesion, fichas):
@@ -86,7 +88,7 @@ def test_exportar_un_dia_con_las_fechas(sesion, fichas):
 def test_vedado_para_planilleros(como, fichas):
     p = como("planillero")
     assert p.get("/api/personas", params={"cambio_desde": DIA}).status_code == 403
-    assert {"cambio_tipo", "cambio_desde", "cambio_hasta"} <= set(F.VEDADOS)
+    assert {"cambio_tipo", "cambio_desde", "cambio_hasta", "cambio_por"} <= set(F.VEDADOS)
 
 
 def test_la_fusion_lleva_el_cambio_a_la_ficha_que_queda(sesion, fichas):

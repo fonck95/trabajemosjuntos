@@ -101,6 +101,7 @@ def test_estado_sin_clave(sesion):
     assert e == {"disponible": False, "motivo": "sin_configurar", "configurado": False, "proveedor": None,
                  "es_admin": True, "escritura": True, "limite": {"usados": 0, "maximo": 300},
                  "mnemo": {"activo": False, "origen": None, "conexion": SIN_CONECTAR}, "sugerencias": [],
+                 "sugerencias_vista": {},
                  "dictado": False, "voz": SIN_VOZ, "adelanto": False, "adjuntos": None}
 
 
@@ -110,6 +111,8 @@ def test_estado_con_clave_y_tope_diario(sesion, falsas):
     assert e["disponible"] is True and e["motivo"] is None and e["configurado"] is True
     assert e["proveedor"] == "anthropic"  # sin Mnemo conectado, el modo directo
     assert e["limite"] == {"usados": 1, "maximo": 300} and e["sugerencias"]
+    # Las de cada sección: en Habitantes, lo que se registró y se modificó
+    assert "registraron" in e["sugerencias_vista"]["personas"][0] and "ficha" in e["sugerencias_vista"]
     # La respuesta inmediata: la dice el ajuste (`encender` la deja apagada para que el guion sea el del modelo)
     assert e["adelanto"] is False
     sesion.app.state.db.meta.update_one({"_id": "ajustes"}, {"$set": {"agente_adelanto": True}})
@@ -127,6 +130,7 @@ def test_estado_del_coordinador_y_del_planillero(sesion, como, falsas):
     p = como("planillero")
     e = p.get("/api/agente/estado").json()
     assert e["disponible"] is False and e["motivo"] == "rol" and e["sugerencias"] == []  # denegar por defecto
+    assert e["sugerencias_vista"] == {}
     _ajustes(sesion.app.state.db, roles=["admin"])
     assert k.get("/api/agente/estado").json()["motivo"] == "rol"
 

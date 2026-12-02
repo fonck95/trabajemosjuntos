@@ -9,12 +9,20 @@ MongoDB, y el alcance de cada usuario.
   asignación (toda la base, con el presupuesto diario).
 * `estricta=1` (`Filtros._estricta`, lo pone la ruta) es la búsqueda del asistente (`q_estricta`): las palabras de `q`
   casan solo con el nombre y un número, solo entero. La interfaz no lo manda y busca como siempre.
-* `cambio_desde` / `cambio_hasta` (días AAAA-MM-DD, hora de Colombia, los dos incluidos) con `cambio_tipo`: las fichas
-  creadas (`creado`: `creado_en`), modificadas (`actualizado`: `actualizado_en`, o cualquier cambio que quedó en la
-  auditoría ese día: una asistencia, un acercamiento, un teléfono, una nota…) o las dos cosas (`cualquiera`, el de
-  defecto). Con solo `cambio_desde`, hasta hoy; con solo `cambio_hasta`, desde siempre. Sirve para exportar en Excel
-  lo que cambió en un día. `preparar` resuelve las fichas de la auditoría (con la ficha en que quedó la que después se
-  unió con otra); las lecturas no cuentan (`LECTURAS_AUDITADAS`).
+* `cambio_desde` / `cambio_hasta` (días AAAA-MM-DD, hora de Colombia, los dos incluidos) con `cambio_tipo` y
+  `cambio_por`: las fichas **registradas** (`creado`: `creado_en` en el rango), las **modificadas** (`actualizado`:
+  tuvieron un cambio en el rango que no es su propio registro) o las dos cosas (`cualquiera`, el de defecto). Con solo
+  `cambio_desde`, hasta hoy; con solo `cambio_hasta`, desde siempre. Es lo que usan la barra «Registradas y
+  modificadas» de Habitantes, el resumen de `GET /api/personas/actividad` y la exportación a Excel.
+  - Una ficha cuenta como modificada si la auditoría tiene un cambio suyo en el rango (una edición, un teléfono, una
+    asistencia, un acercamiento, una nota…) hecho más de `MARGEN_ALTA` después de crearla, o si su `actualizado_en`
+    cae en el rango y se creó antes (lo que cambia una importación sin entrada propia). Lo que se anota en la misma
+    petición del alta (la autorización, el acercamiento de la reunión) es parte del registro: una ficha recién creada
+    y sin tocar está en «registradas», no en «modificadas». Las lecturas no cuentan (`LECTURAS_AUDITADAS`).
+  - `cambio_por` (uid) deja solo lo que hizo esa persona del equipo: las fichas que registró (`creado_por`; las de una
+    planilla son de quien la capturó, como en los indicadores de Usuarios) y las que modificó (sus entradas en la
+    auditoría, o `actualizado_por` en lo que no deja entrada). Sin fechas, desde siempre y hasta hoy.
+  `preparar` resuelve las fichas de la auditoría, con la ficha en que quedó la que después se unió con otra.
 """
 from __future__ import annotations
 
@@ -36,11 +44,14 @@ SIN_CAMPOS = ("cedula", "telefono", "sexo", "edad", "lugar", "puesto", "mesa", "
               "ocupacion", "perfil_profesional", "jefe_hogar")
 # Parámetros que P y C no pueden usar (3.6): darían listas políticas, de menores o de la actividad de otros
 VEDADOS = ("poligono", "ids", "lista", "lider", "tipo", "lider_id", "varios_lideres", "sin_lider", "intervenida_en",
-           "creado_por", "actualizado_por", "menor", "cambio_tipo", "cambio_desde", "cambio_hasta")
+           "creado_por", "actualizado_por", "menor", "cambio_tipo", "cambio_desde", "cambio_hasta", "cambio_por")
 # `cambio_tipo`: qué cuenta como cambio en `cambio_desde`/`cambio_hasta`
 CAMBIO_TIPOS = ("cualquiera", "creado", "actualizado")
 # Entradas de la auditoría sobre una persona que no la cambian (verla no es modificarla)
 LECTURAS_AUDITADAS = ("ver_sensibles",)
+# Lo que se anota en la auditoría hasta este rato después de crear la ficha es parte de su registro (la autorización
+# y el acercamiento de la reunión van en la misma petición del alta), no una modificación
+MARGEN_ALTA = timedelta(minutes=2)
 PERMISO = {"mensaje": "Su rol no permite usar este filtro", "codigo": "permiso"}
 
 
@@ -93,6 +104,7 @@ class Filtros(BaseModel):
     cambio_tipo: str | None = None
     cambio_desde: str | None = None
     cambio_hasta: str | None = None
+    cambio_por: int | None = None  # quién la registró o la modificó (uid; 0 es el administrador)
     requiere_actualizacion: str | None = None
     varios_telefonos: int | None = None
     telefono_estado: str | None = None
@@ -165,16 +177,46 @@ def preparar(db: Database, f: Filtros) -> Filtros:
                                                    "accion": {"$nin": trazas.SOLO_ASISTENCIA}})
         # Con la ficha en que quedó la que después se unió con otra
         f._intervenidas = ids + [r for r, _ in _raices_activas(db, ids).values()]
-    if f.cambio_desde or f.cambio_hasta:
+    if f.cambio_desde or f.cambio_hasta or f.cambio_por is not None:
         f._cambio = rango_cambio(f.cambio_desde, f.cambio_hasta)
         if (f.cambio_tipo or "cualquiera") != "creado":
-            from ..db import _raices_activas
-            ids = db.auditoria.distinct("entidad_id", {
-                "entidad": "persona", "ts": {"$gte": f._cambio[0], "$lt": f._cambio[1]},
-                "accion": {"$nin": list(LECTURAS_AUDITADAS)}})
-            ids = [i for i in ids if isinstance(i, int)]
-            f._cambiadas = ids + [r for r, _ in _raices_activas(db, ids).values()]
+            f._cambiadas = modificadas(db, *f._cambio, f.cambio_por)
     return f
+
+
+def _instante(v: Any) -> datetime | None:
+    """Un instante guardado como texto ISO (con zona o, si no la trae, en UTC); None si no se lee."""
+    if not isinstance(v, str) or not v:
+        return None
+    try:
+        t = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def modificadas(db: Database, ini: str, fin: str, por: int | None = None) -> list[int]:
+    """Las fichas con un cambio auditado entre `ini` y `fin` (UTC ISO, `fin` excluido) que no es parte de su registro:
+    cualquier entrada sobre la persona salvo el alta y las lecturas, hecha más de `MARGEN_ALTA` después de crearla.
+    Con `por`, solo lo que hizo esa persona del equipo (lo cargado de una planilla es de quien la capturó, como en los
+    indicadores de Usuarios). Trae además la ficha en que quedó la que después se unió con otra."""
+    from ..db import _raices_activas
+    cond: dict = {"entidad": "persona", "ts": {"$gte": ini, "$lt": fin},
+                  "accion": {"$nin": [*LECTURAS_AUDITADAS, "crear"]}}
+    tubo: list[dict] = [{"$match": cond}]
+    if por is not None:
+        cond["$or"] = [{"uid": por}, {"capturado_por": por}]
+        tubo.append({"$match": {"$expr": {"$eq": [{"$ifNull": ["$capturado_por", "$uid"]}, por]}}})
+    tubo.append({"$group": {"_id": "$entidad_id", "ts": {"$max": "$ts"}}})
+    ultimo = {x["_id"]: x["ts"] for x in db.auditoria.aggregate(tubo) if isinstance(x["_id"], int)}
+    if not ultimo:
+        return []
+    ids = []
+    for p in db.personas.find({"_id": {"$in": list(ultimo)}}, {"creado_en": 1}):
+        alta, cambio = _instante(p.get("creado_en")), _instante(ultimo[p["_id"]])
+        if alta is None or cambio is None or cambio - alta > MARGEN_ALTA:
+            ids.append(p["_id"])
+    return ids + [r for r, _ in _raices_activas(db, ids).values()]
 
 
 def _dia(v: str | None, nombre: str) -> date | None:
@@ -198,6 +240,72 @@ def rango_cambio(desde: str | None, hasta: str | None, hoy: date | None = None) 
     return ini, fin
 
 
+CAMPOS_CAMBIO = 8  # cuántos nombres de campos lleva el último cambio de una fila
+
+
+def ultimos_cambios(db: Database, docs: list[dict], ini: str, fin: str, por: int | None = None) -> dict[int, dict]:
+    """Por qué cada ficha de `docs` está entre las modificadas del rango: su último cambio ahí que no es parte de su
+    registro, `{ts, usuario, accion, campos, n}` (`n`: cuántas entradas tiene en el rango; `accion` None y `n` 0 si
+    cambió sin entrada propia, por una importación). Con `por`, solo lo que hizo esa persona. Las fichas sin un cambio
+    así (las que solo se registraron) no salen. `docs` trae `creado_en`, `actualizado_en` y `actualizado_por`."""
+    ids = [p["_id"] for p in docs]
+    if not ids:
+        return {}
+    cond: dict = {"entidad": "persona", "entidad_id": {"$in": ids}, "ts": {"$gte": ini, "$lt": fin},
+                  "accion": {"$nin": [*LECTURAS_AUDITADAS, "crear"]}}
+    tubo: list[dict] = [{"$match": cond}]
+    if por is not None:
+        cond["$or"] = [{"uid": por}, {"capturado_por": por}]
+        tubo.append({"$match": {"$expr": {"$eq": [{"$ifNull": ["$capturado_por", "$uid"]}, por]}}})
+    tubo += [{"$sort": {"ts": -1, "_id": -1}},
+             {"$group": {"_id": "$entidad_id", "ts": {"$first": "$ts"}, "usuario": {"$first": "$usuario"},
+                         "capturado_por": {"$first": "$capturado_por"}, "accion": {"$first": "$accion"},
+                         "campos": {"$first": "$campos"}, "n": {"$sum": 1}}}]
+    vistos = {x["_id"]: x for x in db.auditoria.aggregate(tubo)}
+    capturaron = sorted({x["capturado_por"] for x in vistos.values() if isinstance(x.get("capturado_por"), int)})
+    nombres = {u["_id"]: u.get("usuario") for u in db.usuarios.find({"_id": {"$in": capturaron}},
+                                                                    {"usuario": 1})} if capturaron else {}
+    out: dict[int, dict] = {}
+    for p in docs:
+        x, alta = vistos.get(p["_id"]), _instante(p.get("creado_en"))
+        cambio = _instante(x["ts"]) if x else None
+        if x and (alta is None or cambio is None or cambio - alta > MARGEN_ALTA):
+            campos = [c for c in x.get("campos") or [] if isinstance(c, str)]
+            out[p["_id"]] = {"ts": x["ts"], "usuario": nombres.get(x.get("capturado_por")) or x.get("usuario"),
+                             "accion": x.get("accion"), "campos": campos[:CAMPOS_CAMBIO], "n": x["n"]}
+            continue
+        ts, creada = p.get("actualizado_en"), p.get("creado_en")
+        autor = p.get("actualizado_por") if isinstance(p.get("actualizado_por"), dict) else {}
+        ya_estaba = creada is None or (creada < ini if ini else isinstance(ts, str) and ts > creada)
+        if isinstance(ts, str) and ini <= ts < fin and ya_estaba and (por is None or autor.get("uid") == por):
+            out[p["_id"]] = {"ts": ts, "usuario": autor.get("usuario"), "accion": None, "campos": [], "n": 0}
+    return out
+
+
+def filtro_cambio(rango: tuple[str, str], tipo: str | None, por: int | None, cambiadas: list[int]) -> dict:
+    """La condición de «registradas o modificadas» (ver el docstring del módulo): `rango` de `rango_cambio`,
+    `cambiadas` de `modificadas`."""
+    ini, fin = rango
+    en_rango = {"$gte": ini, "$lt": fin}
+    tipo = tipo if tipo in CAMBIO_TIPOS else "cualquiera"
+    o: list[dict] = []
+    if tipo != "actualizado":
+        creada = {"creado_en": en_rango}
+        if por is not None:  # la de una planilla es de quien la capturó
+            creada["$or"] = [{"creado_por.capturado_por": por},
+                             {"creado_por.capturado_por": None, "creado_por.uid": por}]
+        o.append(creada)
+    if tipo != "creado":
+        # Sin entrada propia en la auditoría: cambió en el rango y ya existía antes (sin «desde», cambió después de
+        # crearse)
+        ya_estaba = [{"creado_en": None},
+                     {"creado_en": {"$lt": ini}} if ini else {"$expr": {"$gt": ["$actualizado_en", "$creado_en"]}}]
+        o += [{"_id": {"$in": cambiadas}},
+              {"actualizado_en": en_rango, "$or": ya_estaba,
+               **({"actualizado_por.uid": por} if por is not None else {})}]
+    return {"$or": o}
+
+
 def filtros_query(
     q: str | None = Query(None, max_length=120), zona: str | None = None, lugar_id: int | None = None,
     fuente: str | None = None, lista: str | None = Query(None, max_length=120), etiqueta: int | None = None,
@@ -216,7 +324,7 @@ def filtros_query(
     canal_autorizado: str | None = None, situacion: str | None = None, creado_por: int | None = None,
     actualizado_por: int | None = None, menor: int | None = None,
     cambio_tipo: str | None = Query(None, max_length=12), cambio_desde: str | None = Query(None, max_length=10),
-    cambio_hasta: str | None = Query(None, max_length=10),
+    cambio_hasta: str | None = Query(None, max_length=10), cambio_por: int | None = Query(None, ge=0),
     requiere_actualizacion: str | None = Query(None, max_length=120), varios_telefonos: int | None = None,
     telefono_estado: str | None = None, estado_civil: str | None = Query(None, max_length=60),
     jefe_hogar: str | None = Query(None, max_length=3), ocupacion: str | None = Query(None, max_length=120),
@@ -474,14 +582,7 @@ def filtro(f: Filtros, hoy: date | None = None) -> dict:
     if f.menor is not None:
         y.append(modelo.filtro_menor(hoy) if f.menor else {"$nor": [modelo.filtro_menor(hoy)]})
     if f._cambio is not None:
-        rango = {"$gte": f._cambio[0], "$lt": f._cambio[1]}
-        tipo = f.cambio_tipo if f.cambio_tipo in CAMBIO_TIPOS else "cualquiera"
-        o = []
-        if tipo != "actualizado":
-            o.append({"creado_en": rango})
-        if tipo != "creado":
-            o += [{"actualizado_en": rango}, {"_id": {"$in": f._cambiadas}}]
-        y.append({"$or": o})
+        y.append(filtro_cambio(f._cambio, f.cambio_tipo, f.cambio_por, f._cambiadas))
     if f.requiere_actualizacion not in (None, ""):
         v = f.requiere_actualizacion
         if v == "1":

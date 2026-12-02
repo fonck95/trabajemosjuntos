@@ -523,6 +523,14 @@ class FiltrosBase(_Entrada):
     estrato: int | None = Field(None, ge=0, le=6)
     creado_por: IdOCero | None = Field(None, description="Registradas por ese usuario (uid; 0 = el administrador)")
     actualizado_por: IdOCero | None = Field(None, description="Actualizadas por ese usuario (uid)")
+    # Registradas y modificadas (la barra de Habitantes): entre dos días de Colombia, incluidos, y por quién
+    cambio_tipo: Literal["creado", "actualizado"] | None = Field(
+        None, description="Con cambio_desde, cambio_hasta o cambio_por: solo las registradas (creado) o solo las "
+                          "modificadas después de su registro (actualizado); sin él, las dos")
+    cambio_desde: Fecha | None = Field(None, description="Registradas o modificadas desde ese día (AAAA-MM-DD)")
+    cambio_hasta: Fecha | None = Field(None, description="Hasta ese día (AAAA-MM-DD); para un solo día, el mismo")
+    cambio_por: IdOCero | None = Field(None, description="Registradas o modificadas por ese usuario (uid; 0 = el "
+                                                         "administrador); solo administrador y coordinador")
     faltan: list[Literal[FALTAN]] | None = Field(
         None, min_length=1, max_length=len(FALTAN),
         description="Datos que les faltan (todos los de la lista); puesto_mesa = puesto o mesa")
@@ -542,6 +550,10 @@ class FiltrosBase(_Entrada):
             raise ValueError("edad_min no puede ser mayor que edad_max")
         if self.requiere_actualizacion is not None and self.motivos_actualizacion:
             raise ValueError("Use requiere_actualizacion o motivos_actualizacion, no los dos")
+        if self.cambio_desde and self.cambio_hasta and self.cambio_desde > self.cambio_hasta:
+            raise ValueError("cambio_desde no puede ser posterior a cambio_hasta")
+        if self.cambio_tipo and not (self.cambio_desde or self.cambio_hasta or self.cambio_por is not None):
+            raise ValueError("cambio_tipo acompaña a cambio_desde, cambio_hasta o cambio_por")
         return self
 
 

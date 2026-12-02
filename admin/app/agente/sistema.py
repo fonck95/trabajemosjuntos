@@ -73,6 +73,7 @@ CLAVES_FILTRO = frozenset({
     "abordaje_estado", "ultimo_resultado", "sin_acercamiento_dias", "proximo_vencido", "canal_autorizado", "situacion",
     "requiere_actualizacion", "varios_telefonos", "telefono_estado", "estado_civil", "nivel_educativo",
     "situacion_laboral", "tenencia_vivienda", "estrato", "mios", "creado_por", "actualizado_por", "menor",
+    "cambio_tipo", "cambio_desde", "cambio_hasta", "cambio_por",
     *(f"sin_{c}" for c in ("cedula", "telefono", "sexo", "edad", "lugar", "puesto", "mesa", "direccion",
                            "puesto_mesa")),
     "ids_total", "orden", "pagina", "p", "uid", "desde", "hasta", "por", "agrupar"})

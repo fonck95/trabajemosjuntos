@@ -78,7 +78,9 @@ CAMPOS_FILA: dict[str, frozenset[str]] = {
         # Los datos principales de la ficha (los 17) para las columnas de Habitantes; `lideres`: quién la lidera
         "edad_efectiva", "fecha_nacimiento", "correo", "tiene_correo", "direccion", "perfil_profesional", "ocupacion",
         "estado_civil", "jefe_hogar", "lideres",
-        "menor", "puesto", "mesa", "votacion_estado", "abordaje", "faltan", "requiere_actualizacion", "situacion"}),
+        "menor", "puesto", "mesa", "votacion_estado", "abordaje", "faltan", "requiere_actualizacion", "situacion",
+        # Cuándo se registró y cuándo cambió por última vez, y quién lo hizo (la actividad del equipo: solo A y K)
+        "creado_en", "creado_por", "actualizado_en", "actualizado_por"}),
     "planillero": frozenset({
         "id", "nombre", "tiene_cedula", "cedula_ult3", "telefono_mascara", "telefonos_n", "lugar", "zona", "rango_edad",
         "sexo", "puesto", "mesa", "votacion_estado", "abordaje", "consentimiento", "faltan", "requiere_actualizacion",
@@ -211,6 +213,8 @@ class Contexto:
     sensibles_campos: set = field(default_factory=set)
     # Las fichas de los líderes de una página de filas (`cargar_lideres`, solo A y K); None: no se cargaron
     lideres: dict | None = None
+    # El usuario de quienes capturaron las planillas de una página de filas (`cargar_autores`, solo A y K)
+    autores: dict = field(default_factory=dict)
 
     @property
     def eleccion(self) -> str | None:
@@ -322,6 +326,8 @@ def fila_completa(p: dict, ctx: Contexto) -> dict:
         "tiene_correo": not modelo.vacio(p.get("correo")), "direccion": p.get("direccion"),
         **{k: p.get(k) for k in ("perfil_profesional", "ocupacion", "estado_civil", "jefe_hogar")},
         "lideres": lideres_fila(p, ctx),
+        "creado_en": p.get("creado_en"), "creado_por": autor_fila(p.get("creado_por"), ctx),
+        "actualizado_en": p.get("actualizado_en"), "actualizado_por": autor_fila(p.get("actualizado_por"), ctx),
         "puesto": puesto_codigo(p, ctx) if v else p.get("puesto_votacion"),
         "mesa": (v or {}).get("mesa") if v else p.get("mesa"),
         "votacion_estado": modelo.estado_votacion_efectivo(v, ctx.eleccion), "abordaje": ab,
@@ -341,7 +347,8 @@ CAMPOS_PARA_FILA = {k: 1 for k in (
     "sexo", "edad", "edad_ref", "fecha_nacimiento", "nac_aprox", "tipo_documento", "creado_en", "votacion",
     "puesto_votacion", "mesa", "abordaje", "requiere_actualizacion", "situacion", "no_disponible", "lat", "lon", "punto",
     "direccion", "mayor_declarado", "contacto_habilitado", "consentimiento_canales", "reclamo_en_tramite",
-    "correo", "perfil_profesional", "ocupacion", "estado_civil", "jefe_hogar")}
+    "correo", "perfil_profesional", "ocupacion", "estado_civil", "jefe_hogar", "creado_por", "actualizado_en",
+    "actualizado_por")}
 
 
 def lideres_fila(p: dict, ctx: "Contexto") -> list[dict] | None:
@@ -363,6 +370,27 @@ def cargar_lideres(db: Database, ctx: "Contexto", docs: Iterable[dict], quien: A
     ids = {l["id"] for p in docs for l in p.get("lideres") or [] if isinstance(l, dict) and isinstance(l.get("id"), int)}
     ctx.lideres = {x["_id"]: x for x in db.personas.find(
         {"_id": {"$in": sorted(ids)}, **ACTIVA}, {"nombre": 1, **{t: 1 for t in modelo.TIPOS_LIDERAN}})} if ids else {}
+
+
+def cargar_autores(db: Database, ctx: "Contexto", docs: Iterable[dict], quien: Any) -> None:
+    """Deja en `ctx.autores` el usuario de quienes capturaron las planillas de `docs` (una sola consulta por página),
+    solo para A y K: quién registró cada ficha es la actividad del equipo, que P y C no ven."""
+    if not administra(quien):
+        return
+    uids = {c.get("capturado_por") for p in docs for c in [p.get("creado_por")]
+            if isinstance(c, dict) and isinstance(c.get("capturado_por"), int)}
+    ctx.autores = {u["_id"]: u.get("usuario") for u in db.usuarios.find({"_id": {"$in": sorted(uids)}},
+                                                                       {"usuario": 1})} if uids else {}
+
+
+def autor_fila(v: Any, ctx: "Contexto") -> str | None:
+    """El usuario que registró o cambió la ficha (`creado_por`, `actualizado_por`): el de una planilla es quien la
+    capturó, si `cargar_autores` lo dejó en el contexto. None si no se sabe (una importación vieja, el sistema)."""
+    if not isinstance(v, dict):
+        return None
+    capturo = ctx.autores.get(v.get("capturado_por")) if v.get("capturado_por") is not None else None
+    u = capturo or v.get("usuario")
+    return u if isinstance(u, str) and u else None
 
 
 def _no_autorizo(d: dict) -> dict:

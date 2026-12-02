@@ -271,6 +271,11 @@ ATIENDE = {
     "Ayúdame a registrar el resultado de la llamada.": ("registrar_acercamiento",),
     "¿Qué acercamientos tiene ya la persona que estoy llamando?": ("historial_acercamientos",),
     "El número que marqué está equivocado: márcalo en la ficha.": ("estado_telefono",),
+    # Las de cada sección (`politica.SUGERENCIAS_VISTA`)
+    "¿Qué fichas se registraron y se modificaron hoy, y quién lo hizo?": ("equipo",),
+    "Abre en Habitantes las fichas registradas esta semana.": ("abrir_vista",),
+    "¿Cómo va el equipo este mes: quién registró y actualizó más fichas?": ("equipo",),
+    "¿Qué reuniones tenemos esta semana?": ("listar_reuniones",),
 }
 
 
@@ -286,6 +291,21 @@ def test_cada_sugerencia_la_atiende_una_herramienta_del_rol_con_los_ajustes_por_
         assert s == s.strip() and len(s) <= 200 and "\n" not in s and "@" not in s
         assert not re.search(r"\d{7,}", s)
     assert sugerencias is not politica.SUGERENCIAS[rol]   # una copia: quien la usa no cambia la tabla
+
+
+@pytest.mark.parametrize("rol", politica.ROLES)
+def test_las_sugerencias_de_cada_seccion_las_atiende_una_herramienta_del_rol(rol):
+    por_vista = politica.sugerencias_vista(rol)
+    ofrecidas = {h.nombre for h in _ofrecidas(rol)}
+    # Las secciones son las del menú del panel, o «ficha» y «reunion» (una abierta)
+    assert set(por_vista) <= {*sistema.VISTAS_MENU, "ficha", "reunion"}
+    for vista, frases in por_vista.items():
+        assert 1 <= len(frases) <= 3 and len(set(frases)) == len(frases), vista
+        for s in frases:
+            assert s in ATIENDE and all(n in ofrecidas for n in ATIENDE[s]), (rol, vista, s)
+            assert s == s.strip() and len(s) <= 200 and "\n" not in s and "@" not in s and not re.search(r"\d{7,}", s)
+    assert por_vista is not politica.SUGERENCIAS_VISTA.get(rol)   # una copia
+    assert politica.sugerencias_vista(None) == {} and politica.sugerencias_vista("otro") == {}
 
 
 def test_las_sugerencias_de_a_y_k_muestran_lo_nuevo():

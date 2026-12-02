@@ -203,7 +203,8 @@ def estado(request: Request, db: Database = Depends(obtener_db), quien: Quien = 
     `{max_por_mensaje: 4, lado_max: 2000 con Mnemo o 2576 en modo directo, calidad: 0.8, max_bytes: 1500000}`); None si
     el asistente no está disponible para ella, no es A ni K (`importar`), su rol no está en `agente_planillas.roles`, el
     compromiso de confidencialidad vigente no deja fotografiar planillas (`politica.fotos_permitidas`) o no hay
-    modelo."""
+    modelo. `sugerencias`: las preguntas de la bienvenida del rol; `sugerencias_vista`: `{sección: [frases]}`, las que
+    van con cada sección del panel (la bienvenida las pone primero cuando esa sección está abierta)."""
     cfg = request.app.state.cfg
     ajustes, agente = politica.leer(db)
     sesion = (request.scope.get("state") or {}).get("sesion")
@@ -227,7 +228,8 @@ def estado(request: Request, db: Database = Depends(obtener_db), quien: Quien = 
             "adelanto": motivo is None and ajustes["agente_adelanto"], "adjuntos": adjuntos,
             "sugerencias": (politica.sugerencias(quien.rol, ajustes, planillas=quien.puede("importar")
                                                  and politica.usa_planillas(quien, ajustes))
-                            if motivo is None else [])}
+                            if motivo is None else []),
+            "sugerencias_vista": politica.sugerencias_vista(quien.rol) if motivo is None else {}}
 
 
 @r.get("/agente/conversaciones")

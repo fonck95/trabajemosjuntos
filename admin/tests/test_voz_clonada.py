@@ -1567,8 +1567,9 @@ def test_el_chat_lee_las_respuestas_en_voz_alta():
     assert ('id="agente-hablar" aria-pressed="false" aria-label="Leer las respuestas en voz alta" '
             'title="Leer las respuestas en voz alta" hidden>${icono(\'voz\')}</button>') in AGENTE_JS
     assert "const puedeHablar = () => !!info?.disponible && info.voz.disponible && info.voz.respuestas;" in codigo
-    # La preferencia va en la pestaña (yj_agente), nunca en localStorage
-    assert "JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar })" in codigo
+    # La preferencia va en la pestaña (yj_agente), nunca en localStorage (con ella, solo el id de la conversación y
+    # otra preferencia: si el panel va fijado al lado de la vista)
+    assert "JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar, lado: alLado })" in codigo
     assert "hablar: g.hablar === true" in codigo and "localStorage" not in AGENTE_JS
     # El turno pide la voz con el botón encendido o si la pregunta llegó por voz; la confirmación también
     assert "const leer = puedeHablar() && (hablar || vozEntregando) && !vozApagada();" in codigo
