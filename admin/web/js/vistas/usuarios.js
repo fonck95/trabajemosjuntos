@@ -1,11 +1,13 @@
 // Usuarios (7.8, administrador y coordinador): coordinadores, planilleros y consultores, sus indicadores, alertas,
 // acciones y asignación; el avance por zona y el detalle de cada usuario. El coordinador ve a todos, pero solo crea y
 // gestiona planilleros y consultores, y no cambia roles: esas acciones no se le muestran (y el servidor las rechaza).
-// `pintarIndicadores` lo usan también «Mi cuenta» y «Mi trabajo».
+// `pintarIndicadores` lo usan también «Mi cuenta» y «Mi trabajo». Las cifras de fichas creadas y actualizadas de cada
+// usuario enlazan a Habitantes con esas fichas (la barra «Registradas y modificadas», actividad.js).
 import { api, ErrorApi, nombreRol, puede } from '../api.js';
 import { url } from '../base.js';
 import { CANALES, ETIQUETAS_CAMPOS, RESULTADOS } from '../modelo.js';
 import { $, aviso, avisoError, confirmar, dialogo, fecha, hayEscrito, html, montar, num, periodo, titulo } from '../ui.js';
+import { enlaceActividad } from './actividad.js';
 
 const ROLES = { coordinador: 'Coordinador', planillero: 'Planillero', consultor: 'Consultor' };
 const DE_CAMPO = ['planillero', 'consultor'];
@@ -320,6 +322,10 @@ function elegirAccion(u) {
 }
 
 const plural = (n, uno, varios) => `${num(n)} ${n === 1 ? uno : varios}`;
+// Una cifra de fichas que abre esas fichas en Habitantes. Allí se listan las que siguen activas, con cualquier cambio
+// que haya quedado en su historial: el total puede no ser idéntico al indicador (que no cuenta, p. ej., las asistencias)
+const VER_FICHAS = 'Ver esas fichas en Habitantes';
+const cifraFichas = (n, tipo, u, ind) => (n ? html`<a href="${enlaceActividad({ tipo, desde: ind.desde, hasta: ind.hasta, por: u.id })}" data-ruta title="${VER_FICHAS}">${num(n)}</a>` : num(n));
 
 // ───────── Vista de la lista ─────────
 
@@ -363,8 +369,8 @@ export async function vistaUsuarios(el, { q }) {
           return html`<tr data-fila="${u.id}" class="${u.activo ? '' : 'inactivo'}">
             <td data-titulo="Usuario"><a class="nombre" href="/usuarios/${u.id}" data-ruta>${u.usuario}</a><div class="sec">${u.nombre}</div></td>
             <td data-titulo="Rol">${rolHtml(u.rol)}</td><td data-titulo="Estado">${estadoHtml(u)}</td>
-            <td class="num" data-titulo="Creadas"><span>${num(p.creadas)} <span class="sec">(${num(p.creadas_netas)})</span></span></td>
-            <td class="num" data-titulo="Actualizadas">${num(p.actualizadas)}</td><td class="num" data-titulo="Datos nuevos">${num(p.con_datos_nuevos)}</td>
+            <td class="num" data-titulo="Creadas"><span>${cifraFichas(p.creadas, 'creado', u, ind)} <span class="sec">(${num(p.creadas_netas)})</span></span></td>
+            <td class="num" data-titulo="Actualizadas">${cifraFichas(p.actualizadas, 'actualizado', u, ind)}</td><td class="num" data-titulo="Datos nuevos">${num(p.con_datos_nuevos)}</td>
             <td class="num" data-titulo="Cédulas">${num(comp.cedula || 0)}</td><td class="num" data-titulo="Puesto · mesa">${num(comp.puesto || 0)} · ${num(comp.mesa || 0)}</td>
             <td class="num" data-titulo="Acercamientos">${num(k.acercamientos)}</td><td class="num" data-titulo="Contactadas">${num(k.contactadas)}</td>
             <td class="num" data-titulo="Calidad">${num(cal.telefonos_luego_equivocados)} · ${num(cal.cedulas_en_conflicto)} · ${num(cal.duplicados_unidos)}</td>
@@ -456,6 +462,8 @@ export async function vistaUsuario(el, { params, q }) {
       <div class="cabecera"><div><h1>${u.nombre || u.usuario}</h1><div class="sub">${u.usuario} · ${rolHtml(u.rol)} · ${estadoHtml(u)} ${alertasHtml(u)}</div></div>
         <div class="acciones">${botonesAccion(u)}</div></div>
       ${periodoHtml(ind.desde, ind.hasta)}
+      <p class="ver-fichas">En Habitantes: <a href="${enlaceActividad({ tipo: 'creado', desde: ind.desde, hasta: ind.hasta, por: u.id })}" data-ruta>fichas que registró</a> ·
+        <a href="${enlaceActividad({ tipo: 'actualizado', desde: ind.desde, hasta: ind.hasta, por: u.id })}" data-ruta>fichas que modificó</a> en este periodo</p>
       <div class="segmentado agrupar" role="group" aria-label="Agrupar la serie">${[['dia', 'Por día'], ['semana', 'Por semana'], ['mes', 'Por mes']].map(([k, t]) => html`<button data-agrupar="${k}" aria-pressed="${k === agrupar}">${t}</button>`)}</div>
       <div id="indicadores"></div>
       <div class="rejilla r-12">

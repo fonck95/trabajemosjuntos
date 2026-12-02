@@ -199,6 +199,11 @@ otro campo de texto. Sin esas herramientas, dicen que no le llegan.
   **Ajustes → Asistente**; los demás no ven nada. Si eso pasa mientras alguien conversa, el panel se lo dice en vez de
   cerrarse. Al conectar o desconectar Mnemo, o al guardar los ajustes del asistente, el asistente se entera en el acto,
   sin recargar la página; en otra pestaña que decía que no tenía modelo, al abrirlo.
+- **Al lado de la vista.** En una pantalla ancha (1360 px o más), el botón **Fijar al lado** de la cabecera deja el
+  panel como una columna a la derecha, de arriba abajo, y la vista se corre: se lee la lista, la ficha o el mapa
+  mientras se conversa, sin que el panel los tape. El mismo botón lo suelta (vuelve a flotar). La preferencia dura lo
+  que la pestaña (va con lo demás en `sessionStorage`, nunca en `localStorage`). En la presentación y en la ventana
+  del proyector el panel sigue flotando: allí la vista ya le hace sitio.
 - **Escribir.** Se escribe y se pulsa **Enviar**; **Detener** corta la respuesta en curso. La respuesta llega por
   partes: una marca por cada herramienta con su resultado («12 personas», «Nota guardada») y el texto (con Mnemo, lo
   que llega por partes es un adelanto: al terminar cada ronda queda el texto final). En modo directo, además, notas de
@@ -207,7 +212,12 @@ otro campo de texto. Sin esas herramientas, dicen que no le llegan.
   votantes sin contactar, las planillas por cargar, los duplicados, el mapa y la presentación; al planillero y al
   consultor, su trabajo, la ficha abierta, su historial de acercamientos y, al consultor, marcar un número
   equivocado). Son fijas por rol: con los datos políticos apagados, la de los líderes se ofrece igual y el asistente
-  responde que no están habilitados.
+  responde que no están habilitados. La bienvenida dice además **qué tiene a la vista** («Tengo a la vista Habitantes
+  con 3 filtros») y pone primero las preguntas que van con la sección abierta (`politica.SUGERENCIAS_VISTA`, que el
+  estado manda en `sugerencias_vista`: al administrador y al coordinador, en Habitantes, qué fichas se registraron y
+  se modificaron hoy y quién lo hizo; en una ficha, qué datos le faltan; en Usuarios, cómo va el equipo; en
+  Reuniones, las de la semana), seguidas de las del rol que hablan de esa sección y de las demás (seis como mucho).
+  Al cambiar de sección con la bienvenida abierta, se pone al día.
 - **Fotos.** El administrador y los coordinadores con su rol en **Ajustes → Planillas físicas por foto** (nunca
   planilleros ni consultores), y con un compromiso de confidencialidad vigente que lo permita (la versión 2026-11-v2),
   ven una cámara a la izquierda del cuadro de escribir («Adjuntar fotos»): **Tomar foto** o **Elegir de la galería**,
@@ -227,7 +237,10 @@ otro campo de texto. Sin esas herramientas, dicen que no le llegan.
   filtros de la vista que están en la dirección (solo los que el asistente también puede usar), el encuadre del mapa y
   el capítulo y el paso de la presentación abierta (aquí o en el proyector; el nombre y el título los pone el servidor
   con el guion).
-  Por eso «¿qué le falta a esta ficha?» funciona. Es solo una pista: las herramientas vuelven a leer todo con los
+  Por eso «¿qué le falta a esta ficha?» funciona. Entre esos filtros van los de **Registradas y modificadas** de
+  Habitantes (`cambio_tipo`, `cambio_desde`, `cambio_hasta`, `cambio_por`): el asistente del administrador o de un
+  coordinador puede contar con ellos y abrir Habitantes con «las fichas registradas esta semana» o «las que modificó
+  tal usuario ayer» (`indicadores` y `abrir_vista`); quién registró y actualizó cuántas, con `equipo`. Es solo una pista: las herramientas vuelven a leer todo con los
   permisos de la persona. Lo que no le corresponde no viaja aunque esté en la dirección (ver [Qué va al
   modelo](#privacidad-y-protección-de-datos-ley-1581-de-2012)): la consulta de la ruta (lo que va tras «?» o «#»), lo
   buscado en Habitantes con números o un correo (el asistente sabe que hay una búsqueda, no qué se buscó), la lista de

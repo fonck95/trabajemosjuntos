@@ -24,6 +24,9 @@
 .periodo .campo { width: 170px; }
 .periodo .segmentado { align-self: flex-end; min-height: 40px; }
 .segmentado.agrupar { display: inline-flex; margin-bottom: 16px; }
+/* El detalle de un usuario: los enlaces a sus fichas en Habitantes, bajo el periodo */
+.ver-fichas { margin: -6px 0 14px; font-size: 13.5px; color: var(--muted); }
+.ver-fichas a { color: var(--ink); font-weight: 650; }
 
 /* ───────── Tabla de usuarios ───────── */
 .tabla-usuarios td { white-space: nowrap; }

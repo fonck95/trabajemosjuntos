@@ -15,6 +15,12 @@
 // navegador); la respuesta sigue escrita. Vive en document.body, fuera de #raiz y de #vista: sobrevive a cada cambio
 // de vista.
 //
+// Dos ayudas para no perderse: la bienvenida dice qué tiene a la vista el asistente (la sección abierta, la ficha o la
+// reunión, y cuántos filtros) y pone primero las sugerencias que van con esa sección; y en una pantalla ancha (1360 px
+// o más) el botón «Fijar al lado» deja el panel como una columna a la derecha, sin tapar la vista (la preferencia
+// dura lo que la pestaña, con lo demás de GUARDADO). En la presentación y en el proyector sigue flotando: allí la
+// vista ya le hace sitio.
+//
 // Fotos adjuntas (docs/agente.md, «Planillas físicas por foto»): si el estado trae `adjuntos` (el rol está en
 // `agente_planillas.roles` y hay modelo), el cuadro de escribir ofrece la cámara (input con capture="environment") y
 // la galería (con `multiple`), como mucho `max_por_mensaje` fotos: una planilla o cualquier otra imagen. Cada foto se
@@ -52,7 +58,21 @@ import { fijarInfoVoz, tomarVoz, vozDelEstado } from './voz-panel.js';
 // explicación que se ve tal cual): vive en el puente, que también valida lo que llega por el canal del proyector
 export { accionPresentacion };
 
-const GUARDADO = 'yj_agente';             // sessionStorage: {abierto, conversacion, uid, hablar}; se borra en olvidar() de app.js
+const GUARDADO = 'yj_agente';             // sessionStorage: {abierto, conversacion, uid, hablar, lado}; se borra en olvidar() de app.js
+const ANCHO_LADO = '(min-width: 1360px)'; // desde aquí cabe el panel al lado sin apretar la vista
+// Cómo se llama cada sección del menú (las claves `nav` de app.js) cuando la bienvenida dice qué tiene a la vista
+const NOMBRES_VISTA = { panel: 'el Panel', mapa: 'el Mapa 3D', personas: 'Habitantes', trabajo: 'Mi trabajo',
+  reuniones: 'Reuniones', calidad: 'Calidad de datos', importar: 'Importar y exportar', usuarios: 'Usuarios',
+  ajustes: 'Ajustes', cuenta: 'Mi cuenta', presentacion: 'la Presentación' };
+// Las secciones que pueden traer sugerencias propias (`sugerencias_vista` del estado): las del menú, y la ficha o la
+// reunión abierta
+const SECCIONES = new Set([...Object.keys(NOMBRES_VISTA), 'ficha', 'reunion']);
+const MAX_SUGERENCIAS = 6;
+// Qué sugerencias del rol van primero en cada sección: las que hablan de lo que esa sección muestra. Solo cambia el
+// orden: las frases son las que manda el servidor para el rol
+const AFINES = { panel: /prioriz|indicador/i, mapa: /mapa|barrios|veredas/i, personas: /persona por su nombre/i,
+  trabajo: /trabajo|cola|llam/i, reuniones: /reuni/i, calidad: /duplicad|conflicto/i, importar: /planilla/i,
+  presentacion: /propuesta|pres[eé]nt/i, usuarios: /equipo|usuario/i };
 const MAX_TEXTO = 4000;                   // el tope de MensajeIn.texto en la API
 const VIGENCIA_ESTADO_MS = 5 * 60 * 1000; // el estado (disponible, tope de mensajes) se vuelve a pedir al cambiar de vista
 const REINTENTO_ESTADO_MS = 30 * 1000;    // si no se pudo leer, no se insiste en cada vista
@@ -87,6 +107,7 @@ const CLAVES_CONTEXTO = new Set(['q', 'zona', 'lugar_id', 'area_id', 'fuente', '
   'contactado', 'abordaje_estado', 'ultimo_resultado', 'sin_acercamiento_dias', 'proximo_vencido', 'canal_autorizado',
   'situacion', 'requiere_actualizacion', 'varios_telefonos', 'telefono_estado', 'estado_civil', 'nivel_educativo',
   'situacion_laboral', 'tenencia_vivienda', 'estrato', 'mios', 'creado_por', 'actualizado_por', 'menor',
+  'cambio_tipo', 'cambio_desde', 'cambio_hasta', 'cambio_por',
   ...['cedula', 'telefono', 'sexo', 'edad', 'lugar', 'puesto', 'mesa', 'direccion', 'puesto_mesa'].map((c) => `sin_${c}`),
   'ids_total', 'orden', 'pagina', 'p', 'uid', 'desde', 'hasta', 'por', 'agrupar']);
 const MAX_FILTROS = 30;
@@ -903,6 +924,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
         <span class="agente-sello" aria-hidden="true">${icono('agente')}</span>
         <div class="agente-titulos"><h2 id="agente-titulo">Asistente</h2><small id="agente-sub">Nueva conversación</small></div>
         <button type="button" class="btn fantasma chico agente-icono agente-hablar" id="agente-hablar" aria-pressed="false" aria-label="Leer las respuestas en voz alta" title="Leer las respuestas en voz alta" hidden>${icono('voz')}</button>
+        <button type="button" class="btn fantasma chico agente-icono agente-lado" id="agente-lado" aria-pressed="false" aria-label="Fijar el asistente al lado de la vista" title="Fijar al lado" hidden>${icono('lado')}</button>
         <button type="button" class="btn fantasma chico agente-icono" id="agente-nueva" aria-label="Nueva conversación" title="Nueva conversación">${icono('nueva')}</button>
         <button type="button" class="btn fantasma chico agente-icono" id="agente-ver-historial" aria-label="Conversaciones anteriores" title="Conversaciones" aria-expanded="false" aria-controls="agente-historial">${icono('historial')}</button>
         <button type="button" class="btn fantasma chico agente-icono" id="agente-cerrar" aria-label="Cerrar el asistente" title="Cerrar">${icono('cerrar')}</button>
@@ -952,7 +974,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
   const $ = (sel) => caja.querySelector(sel);
   const boton = $('#agente-boton'), senalEl = $('.agente-senal'), panel = $('#agente-panel'), sub = $('#agente-sub');
   const nuevaBtn = $('#agente-nueva'), verHistBtn = $('#agente-ver-historial'), cerrarBtn = $('#agente-cerrar');
-  const hablarBtn = $('#agente-hablar');
+  const hablarBtn = $('#agente-hablar'), ladoBtn = $('#agente-lado');
   const historial = $('#agente-historial'), listaHist = $('#agente-lista'), volverBtn = $('#agente-volver');
   const cuerpo = $('#agente-cuerpo'), log = $('#agente-mensajes'), bajarBtn = $('#agente-bajar'), form = $('#agente-form');
   const entrada = $('#agente-texto'), enviarBtn = $('#agente-enviar'), detenerBtn = $('#agente-detener');
@@ -987,6 +1009,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
   let ultima = null;          // la última parte (texto o nota de progreso) que sigue recibiendo trozos
   let ronda = { partes: [], recortes: new Map() }; // lo pintado en la ronda en curso (para `descartar`)
   let turno = null;           // el turno en curso: {control, tipo, inicio, fin, error, …}
+  let alLado = false;         // la persona fijó el panel al lado de la vista (pantallas anchas; `aplicarLado`)
   let presEnEspera = null;    // las órdenes de la presentación de este turno que esperan «Abrir de todos modos»
   let novedad = false;        // llegó algo con el panel cerrado
   let devolverFoco = false;   // tras una navegación pedida por el asistente, el foco vuelve al cuadro de texto
@@ -1054,7 +1077,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
   // ── Guardado en la pestaña (nada de la conversación: solo su id; y si la persona quiere oír las respuestas) ──
   function guardar() {
     try {
-      sessionStorage.setItem(GUARDADO, JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar }));
+      sessionStorage.setItem(GUARDADO, JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar, lado: alLado }));
     } catch { /* bloqueado */ }
   }
   function leerGuardado() {
@@ -1062,10 +1085,10 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
       const g = JSON.parse(sessionStorage.getItem(GUARDADO) || 'null');
       if (g && typeof g === 'object' && g.uid === sesion.uid) {
         const id = Number.isInteger(g.conversacion) && g.conversacion > 0 ? g.conversacion : null;
-        return { abierto: g.abierto === true, conversacion: id, hablar: g.hablar === true };
+        return { abierto: g.abierto === true, conversacion: id, hablar: g.hablar === true, lado: g.lado === true };
       }
     } catch { /* bloqueado o dañado */ }
-    return { abierto: false, conversacion: null, hablar: false };
+    return { abierto: false, conversacion: null, hablar: false, lado: false };
   }
 
   // ── Estado del asistente para esta persona ──
@@ -1091,6 +1114,10 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
           ofreceModelo: c.ofrece_modelo !== false } : null,
       sugerencias: (Array.isArray(o.sugerencias) ? o.sugerencias : []).map((s) => texto(s, 200).trim()).filter(Boolean)
         .slice(0, 6),
+      // Las de cada sección del panel: {sección: [frases]} (solo las secciones conocidas, hasta 3 frases cada una)
+      sugerenciasVista: Object.fromEntries(Object.entries(o.sugerencias_vista && typeof o.sugerencias_vista === 'object'
+        ? o.sugerencias_vista : {}).filter(([k, v]) => SECCIONES.has(k) && Array.isArray(v))
+        .map(([k, v]) => [k, v.map((s) => texto(s, 200).trim()).filter(Boolean).slice(0, 3)])),
       // ¿Puede adjuntar fotos (planillas o cualquier otra imagen), y con qué topes? (null: la cámara no se ofrece)
       adjuntos: limitesFotos(o.adjuntos),
     };
@@ -1223,6 +1250,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
     const g = leerGuardado();
     conv = info.disponible ? g.conversacion : null;
     hablar = g.hablar;
+    alLado = g.lado;
     aplicarHablar();
     if (g.abierto) abrir({ foco: false, releer: false }); // el estado se acaba de leer
   }
@@ -1251,7 +1279,9 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
     guardar();
     senal();
     ajustarTeclado();
+    aplicarLado();
     if (!iniciado) iniciar();
+    else refrescarBienvenida();   // la vista pudo cambiar con el panel cerrado
     alFinal(true);
     if (foco) (form.hidden ? cerrarBtn : entrada).focus({ preventScroll: true });
     // Sin modelo, se vuelve a preguntar: pudo conectarse Mnemo (o encenderse para su rol) en otra pestaña, que no avisa
@@ -1272,6 +1302,7 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
     boton.setAttribute('aria-expanded', 'false');
     guardar();
     senal();
+    aplicarLado();
     if (foco && !boton.hidden) {
       // En la ventana del proyector (vistas/presentacion.js) el teclado y el control remoto son de la presentación, que
       // ocupa la ventana: el foco vuelve a ella y no al botón (desde ahí las flechas no le llegaban, el espacio volvía a
@@ -2401,19 +2432,80 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
       : 'En este panel solo consulto: no escribo en la base.');
     if (info?.mnemo.activo) partes.push('También tengo a mano su espacio de Mnemo.');
     b.append(el('p', 'agente-intro', partes.join(' ')));
-    if (info?.sugerencias.length) {
-      const ss = el('div', 'agente-sugerencias');
-      ss.setAttribute('role', 'group');
-      ss.setAttribute('aria-label', 'Sugerencias');
-      for (const s of info.sugerencias) {
-        const btn = el('button', 'agente-sugerencia', s);
-        btn.type = 'button';
-        btn.addEventListener('click', () => conservarFoco(btn, () => enviar(s))); // la bienvenida se va al enviar
-        ss.append(btn);
-      }
-      b.append(ss);
-    }
+    b.append(lineaContexto());
+    const ss = sugerencias();
+    if (ss) b.append(ss);
     log.append(b);
+  }
+
+  /** Lo que el asistente tiene a la vista, con las palabras del menú: la sección, la ficha o la reunión abierta y
+   * cuántos filtros hay puestos (lo mismo que viaja en `contexto()` con cada mensaje). */
+  function lineaContexto() {
+    const c = contexto();
+    const n = Object.keys(c.filtros || {}).filter((k) => !['orden', 'pagina', 'p', 'ids_total'].includes(k)).length;
+    const donde = c.persona_id ? 'la ficha abierta' : c.reunion_id ? 'la reunión abierta' : NOMBRES_VISTA[c.vista] || null;
+    const p = el('p', 'agente-contexto');
+    if (!donde) { p.hidden = true; return p; }
+    p.append(ico('mirar'), el('span', null, `Tengo a la vista ${donde}${n ? ` con ${n === 1 ? 'un filtro' : `${n} filtros`}` : ''}: puede preguntarme por lo que ve.`));
+    return p;
+  }
+
+  /** Las sugerencias de la bienvenida (las manda el servidor): primero las propias de la sección abierta (o de la ficha
+   * o la reunión), luego las del rol que van con ella y después las demás. null sin ninguna. */
+  function sugerencias() {
+    const c = contexto();
+    const propias = info?.sugerenciasVista?.[c.persona_id ? 'ficha' : c.reunion_id ? 'reunion' : c.vista] || [];
+    const delRol = info?.sugerencias || [];
+    if (!propias.length && !delRol.length) return null;
+    const afin = AFINES[c.vista] || null;
+    const orden = [...new Set([...propias, ...(afin ? delRol.filter((s) => afin.test(s)) : []), ...delRol])]
+      .slice(0, MAX_SUGERENCIAS);
+    const ss = el('div', 'agente-sugerencias');
+    ss.setAttribute('role', 'group');
+    ss.setAttribute('aria-label', 'Sugerencias');
+    for (const s of orden) {
+      const btn = el('button', 'agente-sugerencia', s);
+      btn.type = 'button';
+      btn.disabled = !!turno;
+      btn.addEventListener('click', () => conservarFoco(btn, () => enviar(s))); // la bienvenida se va al enviar
+      ss.append(btn);
+    }
+    return ss;
+  }
+
+  /** Con la bienvenida a la vista, otra sección la pone al día: qué tiene a la vista y el orden de las sugerencias. No
+   * toca la conversación ni el foco (salvo que estuviera en una sugerencia, que pasa a la conversación). */
+  function refrescarBienvenida() {
+    const b = log.querySelector('.agente-bienvenida');
+    if (!b || turno) return;
+    const foco = b.contains(document.activeElement);
+    b.querySelector('.agente-contexto')?.replaceWith(lineaContexto());
+    const nuevas = sugerencias();
+    const viejas = b.querySelector('.agente-sugerencias');
+    if (viejas && nuevas) viejas.replaceWith(nuevas);
+    else if (viejas) viejas.remove();
+    else if (nuevas) b.append(nuevas);
+    if (foco && !b.contains(document.activeElement)) log.focus({ preventScroll: true });
+  }
+
+  // ── Al lado de la vista (pantallas anchas) ──
+  const anchoLado = matchMedia(ANCHO_LADO);
+  /** Muestra el botón si el panel cabe al lado (pantalla ancha, fuera de la presentación y del proyector, que ya le
+   * hacen sitio) y pone o quita `data-agente-lado` en <html>: con él, agente.css deja el panel como una columna a la
+   * derecha y le resta ese ancho a la vista. */
+  function aplicarLado() {
+    const raiz = document.documentElement;
+    const cabe = anchoLado.matches && rutaActual() !== '/presentacion' && !('proyector' in raiz.dataset);
+    ladoBtn.hidden = !cabe;
+    ladoBtn.setAttribute('aria-pressed', String(alLado));
+    const t = alLado ? 'Soltar el asistente: vuelve a flotar sobre la vista' : 'Fijar el asistente al lado de la vista';
+    ladoBtn.title = alLado ? 'Soltar' : 'Fijar al lado';
+    ladoBtn.setAttribute('aria-label', t);
+    const antes = raiz.hasAttribute('data-agente-lado');
+    const ahora = cabe && alLado && abierto;
+    raiz.toggleAttribute('data-agente-lado', ahora);
+    // La vista cambió de ancho: el mapa y las gráficas que miden su caja se enteran
+    if (antes !== ahora) window.dispatchEvent(new Event('resize'));
   }
 
   /** Por qué no hay modelo, según la conexión con Mnemo: `caida`, `sin_modelo` (conectada sin permiso para usar sus
@@ -3126,6 +3218,13 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
   // ── Eventos ──
   boton.addEventListener('click', () => abrir());
   cerrarBtn.addEventListener('click', () => cerrar({ foco: true }));
+  ladoBtn.addEventListener('click', () => {
+    alLado = !alLado;
+    guardar();
+    aplicarLado();
+    alFinal(true);
+  });
+  anchoLado.addEventListener?.('change', aplicarLado);
   nuevaBtn.addEventListener('click', () => nuevaConversacion());
   verHistBtn.addEventListener('click', () => verHistorial(!historialAbierto));
   volverBtn.addEventListener('click', () => { verHistorial(false); entrada.focus({ preventScroll: true }); });
@@ -3210,6 +3309,10 @@ export function montarAgente({ ir, rutaPanel = () => null, insignias = () => {} 
     devolverFoco = false;
     if (ruta !== ultimaRuta) plegar();
     ultimaRuta = ruta;
+    // En la presentación el panel flota (la vista ya le hace sitio); en las demás, vuelve al lado si estaba fijado. Y la
+    // bienvenida dice qué tiene a la vista ahora
+    aplicarLado();
+    if (abierto) refrescarBienvenida();
   });
 
   // El teclado del celular achica la ventana visible: el panel sube con él para que el cuadro de texto se vea

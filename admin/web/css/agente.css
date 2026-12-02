@@ -54,6 +54,41 @@ body:has(#franja-llamada) .agente-panel {
 .btn.agente-hablar[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-text); }
 .btn.agente-hablar[data-hablando] svg { animation: agente-puntos 1.2s ease-in-out infinite; }
 
+/* «Fijar al lado» (agente.js pone `data-agente-lado` en <html> con el panel abierto y fijado, en pantallas de 1360 px o
+   más): el panel es una columna a la derecha, de arriba abajo, y la vista se corre para no quedar debajo */
+.btn.agente-lado[aria-pressed="true"] { background: var(--sunken); }
+html[data-agente-lado] { --agente-lado: clamp(360px, 26vw, 440px); }
+html[data-agente-lado] .agente-panel { top: 0; right: 0; bottom: 0; width: var(--agente-lado); height: auto; border-radius: 0;
+  border-width: 0 0 0 1px; border-color: var(--line); box-shadow: none; animation: none; }
+html[data-agente-lado] body:has(#franja-llamada) .agente-panel { top: 64px; height: auto; }
+html[data-agente-lado] .app { padding-right: var(--agente-lado); }
+html[data-agente-lado] body:has(#agente-panel:not([hidden])) #avisos { right: calc(var(--agente-lado) + 24px); bottom: 24px; }
+/* La vista queda más angosta que la ventana: lo que app.css acomoda por el ancho de la ventana se acomoda aquí como en
+   una pantalla mediana (las tarjetas del tablero una debajo de otra, la ficha y el modo reunión en una columna) y, en
+   una pantalla muy ancha, Habitantes sigue en tarjetas (su tabla de once columnas no cabe) */
+@media (max-width: 1700px) {
+  html[data-agente-lado] .c-3 { grid-column: span 6; }
+  html[data-agente-lado] :is(.c-4, .c-5, .c-6, .c-7, .c-8) { grid-column: span 12; }
+  html[data-agente-lado] .ficha, html[data-agente-lado] .registro { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1801px) {
+  html[data-agente-lado] .tabla-tarjetas, html[data-agente-lado] .tabla-tarjetas tbody { display: block; width: 100%; }
+  html[data-agente-lado] .tabla-tarjetas thead { display: none; }
+  html[data-agente-lado] .tabla-tarjetas tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 16px; padding: 10px 14px;
+    border-bottom: 1px solid var(--line); }
+  html[data-agente-lado] .tabla-tarjetas td { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 0; padding: 0;
+    min-width: 0; max-width: none; width: auto; white-space: normal; }
+  html[data-agente-lado] .tabla-tarjetas td[data-titulo]::before { content: attr(data-titulo); color: var(--muted); font-size: 11.5px;
+    font-weight: 650; text-transform: uppercase; letter-spacing: .03em; }
+  html[data-agente-lado] .tabla-tarjetas td:first-child { grid-column: 1 / -2; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  html[data-agente-lado] .tabla-tarjetas td:first-child::before { content: none; }
+  html[data-agente-lado] .tabla-tarjetas td.celda-acciones { grid-column: -2 / -1; grid-row: 1; align-items: flex-end; }
+  html[data-agente-lado] .tabla-tarjetas td.celda-acciones:empty { display: none; }
+  html[data-agente-lado] .tabla-tarjetas tr:not(:has(td.celda-acciones:not(:empty))) td:first-child { grid-column: 1 / -1; }
+  html[data-agente-lado] .tabla-tarjetas td[colspan], html[data-agente-lado] .tabla-tarjetas tr.esqueleto-fila { grid-column: 1 / -1; }
+  html[data-agente-lado] .tabla-tarjetas td[data-titulo="Faltan"], html[data-agente-lado] .tabla-tarjetas td[data-titulo="Registro y cambios"] { grid-column: auto / span 2; }
+}
+
 /* ───────── Mensajes ───────── */
 .agente-cuerpo { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .agente-mensajes { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 14px 10px; display: flex;
@@ -200,6 +235,10 @@ body:has(#franja-llamada) .agente-panel {
 .agente-bienvenida, .agente-explicacion { display: flex; flex-direction: column; gap: 8px; padding: 6px 2px; }
 .agente-hola { margin: 6px 0 0; font: 26px/1.05 var(--f-display); text-transform: uppercase; letter-spacing: .01em; }
 .agente-intro { margin: 0; color: var(--ink-2); font-size: 14px; }
+/* Lo que el asistente tiene a la vista (la sección, la ficha, los filtros): un renglón discreto con su ícono */
+.agente-contexto { margin: 2px 0 0; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 10px;
+  background: var(--raised); border: 1px solid var(--line-soft); color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.agente-contexto svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--muted); }
 .agente-sugerencias { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .agente-sugerencia { text-align: left; border: 1px solid var(--line-soft); background: var(--raised); border-radius: 12px;
   padding: 9px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer; line-height: 1.35; min-height: 40px; }

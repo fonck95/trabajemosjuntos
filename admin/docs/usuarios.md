@@ -126,6 +126,18 @@ los coordinadores (los ven el administrador y los coordinadores):
 La serie por día (o semana, o mes) cuenta personas distintas en cada periodo: **no suma al total**. Cada usuario ve
 los suyos en **Mi cuenta**. Los indicadores de los trabajadores son datos personales: el compromiso lo informa.
 
+**De la cifra a las fichas.** Para ver *cuáles* son las fichas que alguien registró o modificó no hace falta contarlas
+aquí: en **Habitantes**, la barra **Registradas y modificadas** (administrador y coordinadores) las lista por periodo
+(hoy, ayer, 7 o 30 días, o dos fechas), por tipo (registradas, modificadas o las dos) y por persona del equipo, con
+cuándo y quién registró cada una y cuál fue su último cambio, y se exportan a Excel (solo el administrador). En
+**Usuarios**, las cifras «Creadas» y «Actualizadas» de cada fila, y los enlaces del detalle de un usuario, abren esa
+lista ya filtrada; y el **Panel** abre con la actividad del equipo de hoy. La lista muestra las fichas que siguen
+activas y cuenta como modificación cualquier cambio que quedó en el historial de la ficha (también una asistencia o
+un acercamiento) que no sea su propio registro, así que su total puede diferir un poco del indicador «Actualizadas»,
+que solo cuenta los cambios de datos. Lo cargado de una planilla es de quien la capturó, como en los indicadores.
+Los filtros (`cambio_tipo`, `cambio_desde`, `cambio_hasta`, `cambio_por`) y el resumen
+(`GET /api/personas/actividad`, con el permiso `usuarios.gestionar`) no son de planilleros ni consultores.
+
 Crear, desactivar o cambiar el rol de un usuario (también de un coordinador) queda en la auditoría con quién lo hizo
 (`uid` y `rol`).
 

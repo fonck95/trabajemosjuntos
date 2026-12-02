@@ -31,7 +31,7 @@ from ..pipeline import texto as tx
 from ..pipeline.cruce import ComparadorNombres
 from ..pipeline.importar import georreferenciar
 from ..seguridad import obtener_db
-from .filtros import Filtros, consulta, exigir_alcance_consultor, filtro, filtros_query
+from .filtros import Filtros, consulta, exigir_alcance_consultor, filtro, filtros_query, ultimos_cambios
 
 r = APIRouter(prefix="/api", tags=["personas"])
 
@@ -41,6 +41,8 @@ ORDENES = {
     "completitud": [("completitud", DESCENDING), ("nombre_norm", ASCENDING), ("_id", ASCENDING)],
     "-completitud": [("completitud", ASCENDING), ("nombre_norm", ASCENDING), ("_id", ASCENDING)],
     "reciente": [("actualizado_en", DESCENDING), ("_id", DESCENDING)],
+    # Las registradas más recientes primero (la barra «Registradas y modificadas» de Habitantes)
+    "creado": [("creado_en", DESCENDING), ("_id", DESCENDING)],
     "contacto": [("ultimo_contacto", DESCENDING), ("nombre_norm", ASCENDING), ("_id", ASCENDING)],
     # 4.6: los nulos van primero en un orden ascendente
     "por_llamar": [("abordaje.ultimo_ts", ASCENDING), ("completitud", DESCENDING), ("_id", ASCENDING)],
@@ -118,8 +120,14 @@ def listar(f: Filtros = Depends(filtros_query), orden: str = "nombre", pagina: i
     acceso.registrar_lecturas(db, quien, [p["_id"] for p in docs])
     ctx = proyeccion.contexto(db)
     proyeccion.cargar_lideres(db, ctx, docs, quien)  # «Liderado por» de cada fila (A y K)
-    return {"total": total, "pagina": pagina, "por_pagina": por_pagina,
-            "filas": proyeccion.filas_para(quien, [proyeccion.fila_completa(p, ctx) for p in docs])}
+    proyeccion.cargar_autores(db, ctx, docs, quien)  # quién capturó la planilla de cada fila (A y K)
+    filas = proyeccion.filas_para(quien, [proyeccion.fila_completa(p, ctx) for p in docs])
+    if f._cambio is not None and quien.administra:
+        # Con «registradas y modificadas», cada fila dice por qué está: su último cambio en esas fechas (A y K)
+        cambios = ultimos_cambios(db, docs, *f._cambio, f.cambio_por)
+        for fila in filas:
+            fila["cambio"] = cambios.get(fila["id"])
+    return {"total": total, "pagina": pagina, "por_pagina": por_pagina, "filas": filas}
 
 
 def _buscar_consultor(db: Database, quien: Quien, q: str, estricta: bool = False) -> list[dict]:
@@ -185,6 +193,19 @@ def exigir_ficha_consultor(db: Database, p: dict, quien: Quien) -> None:
 
 CAMPOS_RESUMEN = ("id", "nombre", "lugar_nombre", "zona", "geo_precision", "completitud", "consentimiento", "abordaje",
                   "rango_edad", "sexo", "telefono", "votacion")
+
+
+# Va antes de /personas/{pid}: si no, «actividad» se leería como el id de una ficha
+@r.get("/personas/actividad")
+def actividad_fichas(request: Request, desde: str | None = Query(None, max_length=10),
+                     hasta: str | None = Query(None, max_length=10), db: Database = Depends(obtener_db),
+                     _: Quien = Depends(requiere("usuarios.gestionar"))):
+    """Registradas y modificadas (A y K): cuántas fichas se registraron y cuántas se modificaron hoy, ayer y en los
+    últimos 7 y 30 días, la serie de los últimos 14 días y, del periodo `desde`–`hasta` (por defecto, hoy), quién lo
+    hizo. Cada cifra es el total de Habitantes con el filtro `cambio_*` correspondiente (`app/actividad.py`). Es la
+    actividad del equipo: pide el mismo permiso que los indicadores de Usuarios."""
+    from .. import actividad
+    return actividad.resumen(db, desde, hasta, admin=request.app.state.cfg.usuario)
 
 
 @r.get("/personas/{pid}")

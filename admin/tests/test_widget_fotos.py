@@ -192,10 +192,11 @@ def test_las_fotos_se_preparan_de_a_una_y_sin_metadatos():
     assert not re.search(r"\.src\s*=|setAttribute\(\s*['\"]src|createObjectURL|createElement\('img'\)|new Image\(",
                          CODIGO)
     assert "const mini = document.createElement('canvas');" in _funcion(CODIGO, "crearItem")
-    # Nada de las fotos va al almacenamiento del navegador (solo el id de la conversación, como siempre)
+    # Nada de las fotos va al almacenamiento del navegador (solo el id de la conversación y dos preferencias: leer en
+    # voz alta y el panel fijado al lado, como siempre)
     assert "localStorage" not in AGENTE and "indexedDB" not in AGENTE
     assert CODIGO.count("sessionStorage.setItem(") == 1
-    assert "JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar })" in CODIGO
+    assert "JSON.stringify({ abierto, conversacion: conv, uid: sesion.uid, hablar, lado: alLado })" in CODIGO
 
 
 def test_la_subida_y_el_mensaje():

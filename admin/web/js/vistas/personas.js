@@ -5,6 +5,8 @@
 // puesto y la mesa, el abordaje y lo demás van en «Más filtros». A y K filtran además por tipo de persona, por quién la
 // lidera (o sin líder) y por reunión (las intervenidas en ella), y abren la lista de líderes y concejales. «Nuevo
 // votante» (el alta con Votante marcado y la barra «Liderado por») es de quien marca el tipo: A, K y también P.
+// A y K tienen arriba la barra «Registradas y modificadas» (actividad.js): qué fichas se registraron o cambiaron hoy,
+// ayer, en 7 o 30 días o entre dos fechas, y quién lo hizo, con la columna «Registro y cambios» en cada fila.
 import { api, descargar, puede, sesion } from '../api.js';
 import { url } from '../base.js';
 import {
@@ -15,6 +17,7 @@ import {
   $, $$, aviso, avisoError, chipAbordaje, chipAutorizacion, debounce, dialogo, fecha, fuentesVisibles, html, icono,
   insigniasFuentes, leyendaFuentes, montar, num, titulo,
 } from '../ui.js';
+import { CLAVES_CAMBIO, barraActividad, celdaRegistro } from './actividad.js';
 import {
   administra, cargarLideres, chipsFaltan, chipsTipo, dialogoCompletar, faltanDe, formularioNuevaPersona, marcaTipo, textoCedula,
   textoTelefono,
@@ -28,24 +31,25 @@ const FILTROS = ['q', 'zona', 'lugar_id', 'fuente', 'lista', 'etiqueta', 'con_ce
   'actualizado_por', 'menor', 'area_id', 'poligono', 'tipo_documento', 'cedula_verificada', 'telefono_estado', 'estado_civil',
   'nivel_educativo', 'situacion_laboral', 'estrato', 'tenencia_vivienda', 'regimen_salud', 'lider_id', 'varios_lideres',
   'intervenida_en', 'tipo', 'jefe_hogar', 'ocupacion', 'perfil_profesional', 'con_correo', 'cambio_tipo', 'cambio_desde',
-  'cambio_hasta',
+  'cambio_hasta', 'cambio_por',
   ...['cedula', 'telefono', 'sexo', 'edad', 'lugar', 'puesto', 'mesa', 'direccion', 'correo', 'estado_civil', 'ocupacion',
     'perfil_profesional', 'jefe_hogar', 'lider'].map((c) => `sin_${c}`)];
-// Filtros con control propio (el resto se muestra como chip para verlo y quitarlo)
+// Filtros con control propio (el resto se muestra como chip para verlo y quitarlo). Los de «registradas y modificadas»
+// (`cambio_*`) los maneja su barra, arriba de los filtros (actividad.js)
 const CON_CONTROL = new Set(['q', 'zona', 'lugar_id', 'fuente', 'lista', 'etiqueta', 'con_cedula', 'con_telefono', 'varios_telefonos',
   'consentimiento', 'sexo', 'puesto_id', 'votacion_estado', 'donde', 'con_mesa', 'abordaje_estado', 'requiere_actualizacion',
-  'situacion', 'creado_por', 'actualizado_por', 'menor', 'tipo', 'varios_lideres', 'precision', 'asistio', 'ids_total',
+  'situacion', 'menor', 'tipo', 'varios_lideres', 'precision', 'asistio', 'ids_total',
   'con_correo', 'sin_correo', 'sin_direccion', 'estado_civil', 'jefe_hogar', 'sin_jefe_hogar', 'ocupacion', 'perfil_profesional',
-  'lider_id', 'sin_lider', 'cambio_tipo', 'cambio_desde', 'cambio_hasta']);
+  'lider_id', 'sin_lider', ...CLAVES_CAMBIO]);
 // Lo que el servidor no deja usar a P y C (`filtros.VEDADOS`, y las fuentes que revelan una base política): si llega
 // por un enlace, se quita al abrir la vista con un aviso (si no, la API responde 403 y la vista entera queda en «Sin
 // acceso»). tests/test_datos_principales.py compara esta lista con la del servidor
 const VEDADOS_P = ['poligono', 'ids', 'ids_total', 'lista', 'lider', 'tipo', 'lider_id', 'varios_lideres', 'sin_lider',
-  'intervenida_en', 'creado_por', 'actualizado_por', 'menor', 'cambio_tipo', 'cambio_desde', 'cambio_hasta'];
+  'intervenida_en', 'creado_por', 'actualizado_por', 'menor', 'cambio_tipo', 'cambio_desde', 'cambio_hasta', 'cambio_por'];
 const FUENTES_VEDADAS_P = ['cedulas', 'general', 'ambas'];
 // Los que tienen control solo para A y K: para P, si llegan por un enlace, se ven como chip y se pueden quitar
-const SOLO_ADM = new Set(['tipo', 'lider_id', 'sin_lider', 'fuente', 'lista', 'creado_por', 'actualizado_por', 'menor',
-  'varios_lideres', 'precision', 'asistio', 'cambio_tipo', 'cambio_desde', 'cambio_hasta']);
+const SOLO_ADM = new Set(['tipo', 'lider_id', 'sin_lider', 'fuente', 'lista', 'menor',
+  'varios_lideres', 'precision', 'asistio', ...CLAVES_CAMBIO]);
 const PARAMS_PUESTO = ['puesto_id', 'votacion_estado', 'donde'];
 const PARAMS_TELEFONO = ['con_telefono', 'varios_telefonos'];
 const PARAMS_CORREO = ['con_correo', 'sin_correo'];
@@ -53,8 +57,9 @@ const PARAMS_JEFE = ['jefe_hogar', 'sin_jefe_hogar'];
 const PARAMS_LIDER = ['lider_id', 'sin_lider'];
 // Los filtros que van plegados en «Más filtros» (votación, abordaje, autorización…): si alguno está puesto, se abre
 const SECUNDARIOS = ['puesto_id', 'votacion_estado', 'donde', 'con_puesto', 'con_mesa', 'abordaje_estado', 'consentimiento',
-  'requiere_actualizacion', 'situacion', 'etiqueta', 'fuente', 'lista', 'creado_por', 'actualizado_por', 'menor', 'varios_lideres',
-  'precision', 'asistio', 'cambio_desde', 'cambio_hasta'];
+  'requiere_actualizacion', 'situacion', 'etiqueta', 'fuente', 'lista', 'menor', 'varios_lideres', 'precision', 'asistio'];
+// Con «registradas y modificadas», las más recientes van primero mientras el orden sea el de defecto
+const ORDEN_DE_CAMBIO = { creado: 'creado', actualizado: 'reciente', '': 'reciente' };
 
 // Etiquetas de los chips de filtros que llegan por enlace
 const OCULTOS = {
@@ -78,9 +83,14 @@ const OCULTOS = {
   lider: () => 'Solo líderes',
   sin_lider: () => 'Sin líder',
   intervenida_en: (v) => `Intervenidas en la reunión ${v}`,
+  // Enlaces de antes: hoy quién registró o modificó se elige en la barra «Registradas y modificadas»
+  creado_por: (v) => `Registradas por ${nombresUsuarios[v] || `el usuario ${v}`}`,
+  actualizado_por: (v) => `Última actualización de ${nombresUsuarios[v] || `el usuario ${v}`}`,
 };
 // Los nombres de los líderes para el chip de `lider_id` (se cargan con la lista de líderes, solo A y K)
 const nombresLideres = {};
+// Los de los usuarios del catálogo (A y K), para los chips de `creado_por` y `actualizado_por`
+const nombresUsuarios = {};
 const etiquetaOculto = (k, v, f) => (OCULTOS[k] ? OCULTOS[k](v, f)
   : k.startsWith('sin_') ? `Sin ${(ETIQUETAS_CAMPOS[k.slice(4)] || k.slice(4)).toLowerCase()}` : `${k.replace(/_/g, ' ')}: ${v}`);
 
@@ -88,7 +98,10 @@ const POR_PAGINA = 50;
 
 export async function vistaPersonas(el, { q, ir }) {
   const f = Object.fromEntries(FILTROS.filter((k) => q.get(k)).map((k) => [k, q.get(k)]));
-  let orden = q.get('orden') || 'nombre', pagina = Number(q.get('pagina') || 1);
+  // Un tipo de cambio sin fechas ni persona no filtra nada: no se arrastra
+  const hayCambio = () => CLAVES_CAMBIO.some((k) => k !== 'cambio_tipo' && f[k] != null && f[k] !== '');
+  if (!hayCambio()) delete f.cambio_tipo;
+  let orden = q.get('orden') || (hayCambio() ? ORDEN_DE_CAMBIO[f.cambio_tipo || ''] : 'nombre'), pagina = Number(q.get('pagina') || 1);
   const cat = await api.catalogos();
   if (!el.isConnected) return; // mientras cargaba se pidió otra vista
   const adm = administra();
@@ -125,8 +138,12 @@ export async function vistaPersonas(el, { q, ir }) {
   const conControl = (k) => CON_CONTROL.has(k) && (adm || !SOLO_ADM.has(k));
   const secundariosActivos = () => SECUNDARIOS.filter((k) => conControl(k) && f[k] != null && f[k] !== '').length;
   const ocultos = () => Object.keys(f).filter((k) => !conControl(k) && !(['edad_min', 'edad_max'].includes(k) && valorRangoF()));
-  const activos = () => Object.keys(f).filter((k) => k !== 'q' && k !== 'ids_total' && f[k] != null && f[k] !== '').length;
-  const usuarios = (cat.usuarios || []).map((u) => [u.id, u.nombre || u.usuario]);
+  // Los de «registradas y modificadas» están a la vista en su barra: no cuentan en el botón «Filtros (n)» del celular
+  const activos = () => Object.keys(f).filter((k) => k !== 'q' && k !== 'ids_total' && !CLAVES_CAMBIO.includes(k)
+    && f[k] != null && f[k] !== '').length;
+  for (const u of cat.usuarios || []) nombresUsuarios[u.id] = u.usuario || u.nombre;
+  // La barra pide el resumen de la actividad del equipo: el mismo permiso que los indicadores de Usuarios
+  const conActividad = adm && puede('usuarios.gestionar');
 
   montar(el, html`
     <div class="cabecera">
@@ -138,6 +155,7 @@ export async function vistaPersonas(el, { q, ir }) {
         ${puede('personas.crear') ? html`<button class="btn primario" id="nueva">${icono('mas')} Nueva persona</button>` : ''}
       </div>
     </div>
+    ${conActividad ? html`<section class="actividad-fichas" id="actividad"></section>` : ''}
     <div class="filtros plegables" id="filtros">
       <label class="buscador"><span class="sr">Buscar</span>${icono('buscar')}<input class="entrada" id="q" type="search" placeholder="Nombre, cédula, teléfono, dirección o ficha" value="${f.q || ''}"></label>
       <button class="btn boton-filtros" id="ver-filtros" aria-expanded="false" aria-controls="mas-filtros">${icono('filtro')} <span id="n-filtros">Filtros</span></button>
@@ -156,7 +174,7 @@ export async function vistaPersonas(el, { q, ir }) {
         <label class="campo-filtro"><span class="sr">Ocupación</span><input class="entrada" data-texto="ocupacion" type="search" maxlength="120" placeholder="Ocupación" value="${f.ocupacion || ''}" enterkeyhint="search"></label>
         <select class="entrada" data-f="estado_civil" aria-label="Estado civil">${opciones([['', 'Estado civil'], ...ESTADOS_CIVILES.map((e) => [e, e]), ['sin', 'Sin dato']], f.estado_civil)}</select>
         <select class="entrada" id="f-jefe" aria-label="Jefe de hogar">${opciones([['', 'Jefe de hogar'], ['si', 'Jefe de hogar: sí'], ['no', 'Jefe de hogar: no'], ['sin', 'Jefe de hogar: sin dato']], valorJefeF())}</select>
-        <select class="entrada" id="orden" aria-label="Orden">${opciones([['nombre', 'Orden: nombre'], ['-completitud', 'Menos completos'], ['completitud', 'Más completos'], ['por_llamar', 'Sin abordar primero'], ['abordaje_reciente', 'Abordaje reciente'], ['lugar', 'Por barrio y dirección'], ['contacto', 'Contacto reciente'], ['reciente', 'Editados recientemente']], orden)}</select>
+        <select class="entrada" id="orden" aria-label="Orden">${opciones([['nombre', 'Orden: nombre'], ['-completitud', 'Menos completos'], ['completitud', 'Más completos'], ['por_llamar', 'Sin abordar primero'], ['abordaje_reciente', 'Abordaje reciente'], ['lugar', 'Por barrio y dirección'], ['contacto', 'Contacto reciente'], ['reciente', 'Editados recientemente'], ...(adm ? [['creado', 'Registrados recientemente']] : [])], orden)}</select>
         <details class="filtros-secundarios" id="filtros-secundarios" ${secundariosActivos() ? 'open' : ''}>
           <summary>Más filtros: votación, abordaje, autorización…<span id="n-secundarios">${secundariosActivos() ? ` (${secundariosActivos()})` : ''}</span></summary>
           <div class="filtros-secundarios-cuerpo">
@@ -171,13 +189,6 @@ export async function vistaPersonas(el, { q, ir }) {
             ${adm ? html`
               <select class="entrada" data-f="fuente" aria-label="Fuente">${opciones([['', 'Fuente'], ['tramites', 'Base de trámites'], ['cedulas', 'Base con cédula'], ['ambas', 'En las dos'], ['general', 'Base general'], ['planilla', 'Planilla de campo'], ['reunion', 'Registradas en reunión'], ['manual', 'Registro manual']], f.fuente)}</select>
               ${(cat.listas || []).length ? html`<select class="entrada" data-f="lista" aria-label="Lista">${opciones([['', 'Lista'], ...cat.listas.map((l) => [l, l])], f.lista)}</select>` : ''}
-              ${usuarios.length ? html`<select class="entrada" data-f="creado_por" aria-label="Creado por">${opciones([['', 'Creado por'], ...usuarios], f.creado_por)}</select>
-                <select class="entrada" data-f="actualizado_por" aria-label="Actualizado por">${opciones([['', 'Actualizado por'], ...usuarios], f.actualizado_por)}</select>` : ''}
-              <span class="f-cambio" role="group" aria-label="Fecha de creación o modificación">
-                <select class="entrada" data-f="cambio_tipo" aria-label="Qué cambió en esas fechas">${opciones([['', 'Creadas o modificadas'], ['creado', 'Creadas'], ['actualizado', 'Modificadas']], f.cambio_tipo)}</select>
-                <input class="entrada" type="date" data-f="cambio_desde" aria-label="Desde el día" title="Desde el día (incluido)" value="${f.cambio_desde || ''}" max="${f.cambio_hasta || ''}">
-                <input class="entrada" type="date" data-f="cambio_hasta" aria-label="Hasta el día" title="Hasta el día (incluido). Para un solo día, ponga el mismo en las dos" value="${f.cambio_hasta || ''}" min="${f.cambio_desde || ''}">
-              </span>
               <select class="entrada" data-f="menor" aria-label="Menores">${opciones([['', 'Edad legal'], ['1', 'Menores de edad'], ['0', 'Sin menores']], f.menor)}</select>
               <select class="entrada" data-f="varios_lideres" aria-label="Captación">${opciones([['', 'Captación'], ['1', 'Lideradas por más de uno']], f.varios_lideres)}</select>
               <select class="entrada" data-f="precision" aria-label="Ubicación">${opciones([['', 'Ubicación'], ['exacta', 'Dirección exacta'], ['aproximada', 'Aproximada'], ['ubicada', 'Con ubicación'], ['sin', 'Sin ubicar']], f.precision)}</select>
@@ -188,12 +199,12 @@ export async function vistaPersonas(el, { q, ir }) {
       <div class="chips" id="chips-ocultos"></div>
     </div>
     ${adm ? leyendaFuentes(fuentesVisibles(true)) : ''}
-    <div class="envoltura-tabla"><table class="tabla tabla-tarjetas tabla-personas"><thead><tr>
-      <th>Nombre</th><th>Cédula</th><th>Sexo y edad</th><th>Teléfono y correo</th><th>Dirección y barrio</th>${adm ? html`<th>Líder / votante · Liderado por</th>` : ''}<th>Perfil y ocupación</th><th>Faltan</th><th>Completitud</th>${completa ? html`<th><span class="sr">Acciones</span></th>` : ''}
+    <div class="envoltura-tabla envoltura-personas"><table class="tabla tabla-tarjetas tabla-personas"><thead><tr>
+      <th>Nombre</th><th>Cédula</th><th>Sexo y edad</th><th>Teléfono y correo</th><th>Dirección y barrio</th>${adm ? html`<th>Líder / votante · Liderado por</th>` : ''}<th>Perfil y ocupación</th>${adm ? html`<th>Registro y cambios</th>` : ''}<th>Faltan</th><th>Completitud</th>${completa ? html`<th><span class="sr">Acciones</span></th>` : ''}
     </tr></thead><tbody id="filas"></tbody></table></div>
     <div class="paginacion" id="paginacion"></div>`);
 
-  const columnas = 8 + (adm ? 1 : 0) + (completa ? 1 : 0);
+  const columnas = 8 + (adm ? 2 : 0) + (completa ? 1 : 0);
   let datos = { total: 0, filas: [], por_pagina: POR_PAGINA };
 
   function pintarChips() {
@@ -228,6 +239,7 @@ export async function vistaPersonas(el, { q, ir }) {
       <td data-titulo="Dirección y barrio">${p.direccion ? html`<span class="dato-largo">${p.direccion}</span>` : ''}${p.lugar ? html`<div class="${p.direccion ? 'sec' : ''}">${titulo(p.lugar)}</div>` : p.direccion ? '' : html`<span class="sec">—</span>`}<div class="sec">${p.zona === 'rural' ? 'Rural' : p.zona === 'urbana' ? 'Urbana (casco)' : ''}</div></td>
       ${adm ? html`<td data-titulo="Líder / votante · Liderado por">${chipsTipo(p)}${lideres.length ? html`<div class="liderado-fila">Liderado por ${lideres.map((l, j) => html`${j ? ', ' : ''}<a href="/personas/${l.id}" data-ruta>${l.nombre}</a>`)}</div>` : ''}${!Object.keys(TIPOS_PERSONA).some((k) => p[k] === true) && !lideres.length ? html`<span class="sec">—</span>` : ''}</td>` : ''}
       <td data-titulo="Perfil y ocupación">${perfil.length ? html`<span class="dato-largo">${perfil.join(' · ')}</span>` : html`<span class="sec">—</span>`}${hogar ? html`<div class="sec">${hogar}</div>` : ''}</td>
+      ${adm ? html`<td data-titulo="Registro y cambios">${celdaRegistro(p)}</td>` : ''}
       <td data-titulo="Faltan">${chipsFaltan(faltanDe(p), { principales: true }) || html`<span class="sec">Nada</span>`}</td>
       <td data-titulo="Completitud"><span class="barra-comp"><i><b style="width:${Number(p.completitud) || 0}%"></b></i>${Number(p.completitud) || 0} %</span></td>
       ${completa ? html`<td class="celda-acciones">${p.consentimiento === 'no' && !adm ? '' : html`<button class="btn chico" data-completar="${i}">${icono('completar')} Completar</button>`}</td>` : ''}`;
@@ -291,6 +303,12 @@ export async function vistaPersonas(el, { q, ir }) {
     }
     if ('tiene_correo' in vieja && ficha.correo !== undefined) nueva.tiene_correo = !!ficha.correo;
     if (ficha.abordaje !== undefined) nueva.abordaje = ficha.abordaje;
+    // «Registro y cambios» (A y K): lo recién guardado es su último cambio
+    if ('actualizado_en' in vieja) {
+      nueva.actualizado_en = new Date().toISOString();
+      nueva.actualizado_por = sesion.usuario;
+      if (vieja.cambio !== undefined) nueva.cambio = { ts: nueva.actualizado_en, usuario: sesion.usuario, accion: 'editar', campos: [], n: (vieja.cambio?.n || 0) + 1 };
+    }
     if (ficha.lugar_nombre) nueva.lugar = ficha.lugar_nombre;
     if (ficha.cedula) { if ('cedula' in vieja) nueva.cedula = ficha.cedula; nueva.cedula_ult3 = String(ficha.cedula).slice(-3); nueva.tiene_cedula = true; }
     if (usables.length) {
@@ -336,6 +354,18 @@ export async function vistaPersonas(el, { q, ir }) {
   const buscar = debounce((e) => { f.q = e.target.value.trim() || undefined; if (!f.q) delete f.q; pagina = 1; cargar().catch(avisoError); }, 300);
   $('#q', el).addEventListener('input', buscar);
   const recargar = () => { pagina = 1; cargar().catch(avisoError); };
+  // «Registradas y modificadas»: con la barra puesta, las más recientes primero (si el orden era el de defecto o uno
+  // que la propia barra puso); al quitarla, vuelve el orden por nombre
+  if (conActividad) {
+    barraActividad($('#actividad', el), { f, usuarios: cat.usuarios || [], alCambiar: () => {
+      if (!hayCambio()) delete f.cambio_tipo;
+      const propio = ['nombre', 'creado', 'reciente'].includes(orden);
+      if (hayCambio() && propio) orden = ORDEN_DE_CAMBIO[f.cambio_tipo || ''];
+      else if (!hayCambio() && ['creado', 'reciente'].includes(orden)) orden = 'nombre';
+      $('#orden', el).value = orden;
+      recargar();
+    } });
+  }
   for (const s of $$('[data-f]', el)) s.addEventListener('change', () => { if (s.value) f[s.dataset.f] = s.value; else delete f[s.dataset.f]; recargar(); });
   $('#f-edad', el).addEventListener('change', (e) => {
     delete f.edad_min; delete f.edad_max;

@@ -126,7 +126,7 @@ def siguiente_id(db: Database, coleccion: str, cuantos: int = 1) -> int:
 INDICES_PERSONAS = (
     "telefonos.numero", "cedulas_anteriores", "nombre_fon", "nac_aprox", "tipo_documento", "votacion.puesto_id",
     "votacion.estado", "votacion.eleccion", "abordaje.ultimo_ts", "abordaje.estado", "abordaje.proximo",
-    "consentimiento", "contacto_habilitado", "creado_por.uid", "actualizado_por.uid", "actualizado_en",
+    "consentimiento", "contacto_habilitado", "creado_por.uid", "actualizado_por.uid", "actualizado_en", "creado_en",
     "ultimo_contacto", "fusionada_en", "requiere_actualizacion.ts", "situacion.estado", "sexo", "en_curso.uid",
     "lideres.id",
 )
