@@ -8,7 +8,7 @@ import { temaOscuro } from '../app.js';
 import { BASES, BBOX_YONDO, CASCO, MAX_IDS, RANGO_YONDO, anilloMayor, baseSegunTema, cajaDe, cargarMapLibre, decorar, dentroDeYondo, dispersar, hexagonos, rampa } from '../mapa3d.js';
 import { apilada, barras, piramide } from '../graficos.js';
 import { ESTADOS_ABORDAJE, ESTADOS_AUTORIZACION, ETIQUETAS_CAMPOS, SEXOS } from '../modelo.js';
-import { $, $$, aviso, avisoError, confirmar, dialogo, fecha, hayEscrito, html, icono, montar, num, pct, titulo } from '../ui.js';
+import { $, $$, aviso, avisoError, confirmar, dialogo, EXPORTAR_TODAS, fecha, hayEscrito, html, icono, montar, num, pct, textoExportacion, titulo } from '../ui.js';
 import { url } from '../base.js';
 import { registrarMapa } from '../agente-mapa.js';
 import { MAX_VERTICES, PALETA, cargarEstilos, codificar, crearHerramientaZona, decodificar, dentro, formatoArea, formatoLargo, seCruza, simplificar } from '../zona.js';
@@ -1139,7 +1139,7 @@ export async function vistaMapa(el, { q, ir }) {
       } else if (k === 'guardar') guardarZona();
       else if (k === 'datos-zona') guardarZona({ soloDatos: true });
       else if (k === 'borrar') borrarZona();
-      else if (k === 'exportar') descargar('/api/exportar.xlsx', { ...estado.filtros, ...zonaParams() }).catch(avisoError);
+      else if (k === 'exportar') descargar('/api/exportar.xlsx', { ...estado.filtros, ...zonaParams(), ...EXPORTAR_TODAS }).then((r) => aviso(textoExportacion(r), 'ok', 7000), avisoError);
       return;
     }
     if (e.target.closest('#cerrar-hoja')) { popup.remove(); cerrarHoja(); return; }

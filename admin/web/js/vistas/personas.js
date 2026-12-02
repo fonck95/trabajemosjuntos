@@ -15,7 +15,7 @@ import {
 } from '../modelo.js';
 import {
   $, $$, aviso, avisoError, chipAbordaje, chipAutorizacion, debounce, dialogo, fecha, fuentesVisibles, html, icono,
-  insigniasFuentes, leyendaFuentes, montar, num, titulo,
+  insigniasFuentes, leyendaFuentes, montar, num, textoExportacion, titulo, EXPORTAR_TODAS,
 } from '../ui.js';
 import { CLAVES_CAMBIO, barraActividad, celdaRegistro } from './actividad.js';
 import {
@@ -150,7 +150,7 @@ export async function vistaPersonas(el, { q, ir }) {
       <div><h1>Habitantes</h1><div class="sub" id="total">Cargando…</div></div>
       <div class="acciones">
         ${adm ? html`<button class="btn" id="ver-lideres" title="Cuántas personas lidera cada líder o concejal y cuáles trae más de uno">Líderes</button>` : ''}
-        ${puede('exportar') ? html`<button class="btn" id="exportar" title="Exporta lo filtrado; omite a quien marcó «No autorizó» el tratamiento de sus datos">${icono('descargar')} Exportar a Excel</button>` : ''}
+        ${puede('exportar') ? html`<button class="btn" id="exportar" title="Exporta a Excel a todas las personas de la lista, con los filtros puestos">${icono('descargar')} Exportar a Excel</button>` : ''}
         ${marcaTipo() && puede('personas.crear') ? html`<button class="btn" id="nuevo-votante" title="Registrar un votante y buscar al líder o concejal que lo trajo">${icono('mas')} Nuevo votante</button>` : ''}
         ${puede('personas.crear') ? html`<button class="btn primario" id="nueva">${icono('mas')} Nueva persona</button>` : ''}
       </div>
@@ -439,7 +439,8 @@ export async function vistaPersonas(el, { q, ir }) {
     if (tr) ir(`/personas/${tr.dataset.id}`);
   });
   $('#exportar', el)?.addEventListener('click', async () => {
-    try { await descargar('/api/exportar.xlsx', f); aviso('Exportación lista (quedó registrada en la auditoría)'); } catch (e) { aviso(e.message, 'error'); }
+    // Todas las personas de la lista (el total de arriba), con o sin autorización; el aviso dice cuántas lleva el Excel
+    try { aviso(textoExportacion(await descargar('/api/exportar.xlsx', { ...f, ...EXPORTAR_TODAS })), 'ok', 7000); } catch (e) { aviso(e.message, 'error'); }
   });
   $('#nueva', el)?.addEventListener('click', () => formularioNuevaPersona({ cat, alCrear: (p) => ir(`/personas/${p.id}`) }));
   $('#nuevo-votante', el)?.addEventListener('click', () => formularioNuevaPersona({ cat, prellenado: { tipo: 'votante' }, alCrear: (p) => ir(`/personas/${p.id}`) }));

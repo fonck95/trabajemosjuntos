@@ -95,8 +95,11 @@ def test_listas_y_sensibles_exigen_motivo(sesion, base):
 
 def test_sin_autorizacion_con_motivo_opcional_y_busqueda_sin_claro(sesion, base):
     db, pid, negada = base
-    cab, filas = _hoja(sesion.get("/api/exportar.xlsx", params={"incluir_sin_autorizacion": 1}))
+    r = sesion.get("/api/exportar.xlsx", params={"incluir_sin_autorizacion": 1})
+    cab, filas = _hoja(r)
     assert {f["Nombre"] for f in filas} == {"TEODULFO INVENTADO RAMIREZ", "GUMERSINDA FICTICIA PARDO"}
+    # Lo que piden las exportaciones del panel (`EXPORTAR_TODAS`): todas las filas, y la cabecera dice cuántas
+    assert r.headers["x-filas"] == "2" and "x-omitidas-sin-autorizacion" not in r.headers
     d = _ultima_exportacion(db)[1]
     assert d["motivo"] == "operacion_interna" and d["incluir_sin_autorizacion"] is True
     _hoja(sesion.get("/api/exportar.xlsx", params={"incluir_sin_autorizacion": 1, "motivo": "Atender un reclamo"}))

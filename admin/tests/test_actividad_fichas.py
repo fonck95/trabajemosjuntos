@@ -5,6 +5,9 @@
   petición del alta (la autorización, el acercamiento de la reunión).
 * `cambio_por` atribuye como los indicadores de Usuarios: lo cargado de una planilla es de quien la capturó.
 * Cada cifra del resumen es el total que la lista da con ese filtro (periodos, serie por día y por persona).
+* `las_dos` es el total del periodo (el botón «Todas»): las personas registradas o modificadas, cada una una vez (el
+  total de la lista sin `cambio_tipo`); `en_ambas`, las que están en «Registradas» y en «Modificadas». El Excel de
+  Habitantes con ese periodo trae a todas (también a quien marcó «No autorizó») y lo dice en la cabecera `X-Filas`.
 * Las filas de A y K traen cuándo y quién registró y actualizó, y con el filtro puesto su último cambio en esas
   fechas; las de P, nada de eso.
 Solo personas inventadas."""
@@ -192,6 +195,120 @@ def test_el_resumen_cuenta_lo_mismo_que_la_lista(sesion, equipo):
     for u in d["usuarios"]:
         assert u["registradas"] == total(cambio_tipo="creado", cambio_desde=DIA(), cambio_hasta=DIA(), cambio_por=u["uid"])
         assert u["modificadas"] == total(cambio_tipo="actualizado", cambio_desde=DIA(), cambio_hasta=DIA(), cambio_por=u["uid"])
+
+
+def test_las_dos_son_las_personas_distintas_y_no_la_suma(sesion, equipo):
+    """«Registradas» + «Modificadas» cuenta dos veces a la ficha registrada y luego modificada en el periodo. `las_dos`
+    es el total de la lista sin `cambio_tipo` (el botón «Todas»), y `en_ambas`, las que están en las dos listas."""
+    e = equipo
+    db = sesion.app.state.db
+    hoy = {"cambio_desde": DIA(), "cambio_hasta": DIA()}
+    registradas, modificadas = _ids(sesion, cambio_tipo="creado", **hoy), _ids(sesion, cambio_tipo="actualizado", **hoy)
+    assert registradas & modificadas == {e["nueva_editada"]}  # registrada a las 8:30 y editada a las 15:00
+    assert _ids(sesion, **hoy) == registradas | modificadas and len(registradas | modificadas) == 6
+
+    def total(**params):
+        return sesion.get("/api/personas", params={"por_pagina": 10, **params}).json()["total"]
+
+    a = sesion.get("/api/personas/actividad").json()
+    h = a["periodos"][0]
+    assert (h["registradas"], h["modificadas"], h["las_dos"], h["en_ambas"]) == (4, 3, 6, 1)
+    assert h["registradas"] + h["modificadas"] == 7 != h["las_dos"]  # la suma que no hay que hacer
+    for p in [*a["periodos"], a["detalle"]]:
+        assert p["las_dos"] == total(cambio_desde=p["desde"], cambio_hasta=p["hasta"]), p
+        assert p["las_dos"] == p["registradas"] + p["modificadas"] - p["en_ambas"], p
+    # «7 días»: la de ayer se suma a las registradas; la que está en las dos sigue contando una vez
+    d7, d30 = a["periodos"][2], a["periodos"][3]
+    assert (d7["registradas"], d7["modificadas"], d7["las_dos"], d7["en_ambas"]) == (5, 3, 7, 1)
+    # «30 días»: las dos viejas (de hace 20 días) también se registraron en el periodo. Las tres modificadas ya están
+    # entre las siete registradas: son 7 personas, no 10
+    assert (d30["registradas"], d30["modificadas"], d30["las_dos"], d30["en_ambas"]) == (7, 3, 7, 3)
+    d = a["detalle"]
+    assert (d["las_dos"], d["en_ambas"]) == (6, 1)
+    # Por persona del equipo: ana registró 3 y modificó otra; luis registró 1 y modificó 2 (una, la que registró ana)
+    quien = {u["usuario"]: u for u in d["usuarios"]}
+    assert (quien["ana.campo"]["las_dos"], quien["ana.campo"]["en_ambas"]) == (4, 0)
+    assert (quien["luis.rios"]["las_dos"], quien["luis.rios"]["en_ambas"]) == (3, 0)
+    for u in d["usuarios"]:
+        assert u["las_dos"] == total(cambio_por=u["uid"], **hoy), u
+        assert u["las_dos"] == u["registradas"] + u["modificadas"] - u["en_ambas"], u
+    # Las personas distintas del equipo tampoco son la suma de las de cada uno: a la «nueva y editada» la tocaron los dos
+    assert sum(u["las_dos"] for u in d["usuarios"]) == 7 > d["las_dos"]
+    # Quien registra y además modifica la misma ficha la lleva en sus dos cifras y una vez en `las_dos`
+    _auditar(db, e["nueva"], "editar", ts(HOY(), 17), e["ana"].uid, "ana.campo", campos=["telefono"])
+    ana = next(u for u in sesion.get("/api/personas/actividad").json()["detalle"]["usuarios"] if u["usuario"] == "ana.campo")
+    assert (ana["registradas"], ana["modificadas"], ana["las_dos"], ana["en_ambas"]) == (3, 2, 4, 1)
+    # `cuentas` prepara el filtro una sola vez y da lo mismo que contar cada tipo por separado (la consulta de la lista)
+    for por in (None, e["ana"].uid, e["luis"].uid, 0):
+        n = actividad.cuentas(db, DIA(), DIA(), por)
+        assert {k: n[k] for k, _ in actividad.TIPOS} == {k: actividad.contar(db, t, DIA(), DIA(), por) for k, t in actividad.TIPOS}, por
+
+
+def test_el_excel_de_habitantes_trae_todas_las_del_periodo(sesion, equipo):
+    """El Excel de Habitantes con un periodo trae a todas las personas de la lista, también a quien marcó «No
+    autorizó»: sus filas son el total de «Todas» (`las_dos`) y lo dice la cabecera `X-Filas` (el aviso de la interfaz).
+    Las tres exportaciones del panel (Habitantes, la base única y el mapa) piden incluirlas (`EXPORTAR_TODAS`)."""
+    import io
+    import json
+    from pathlib import Path
+
+    import openpyxl
+    e = equipo
+    db = sesion.app.state.db
+    hoy = {"cambio_desde": DIA(), "cambio_hasta": DIA()}
+    # Dos de las seis de hoy no autorizan: una que solo se registró y una que solo se modificó
+    db.personas.update_many({"_id": {"$in": [e["nueva"], e["acercada"]]}}, {"$set": {"consentimiento": "no"}})
+    d = sesion.get("/api/personas/actividad").json()["detalle"]
+    assert (d["registradas"], d["modificadas"], d["las_dos"]) == (4, 3, 6)  # la barra las cuenta, como la lista
+    assert sesion.get("/api/personas", params=hoy).json()["total"] == d["las_dos"]
+
+    def exportar(**params):
+        r = sesion.get("/api/exportar.xlsx", params={**hoy, "incluir_sin_autorizacion": 1, **params})
+        assert r.status_code == 200, r.text
+        filas = list(openpyxl.load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        cab = list(filas[0])
+        return r, {dict(zip(cab, x))["ID"] for x in filas[1:]}
+
+    r, ids = exportar()
+    assert ids == _ids(sesion, **hoy) and len(ids) == d["las_dos"] == 6
+    assert r.headers["x-filas"] == "6" and "x-omitidas-sin-autorizacion" not in r.headers
+    a = json.loads(db.auditoria.find_one({"accion": "exportar"}, sort=[("_id", -1)])["detalle"])
+    assert a["filas"] == 6 and a["incluir_sin_autorizacion"] is True
+    # Con un tipo, lo mismo: las registradas (4), también la que no autorizó
+    r, ids = exportar(cambio_tipo="creado")
+    assert ids == {e["con_aut"], e["nueva_editada"], e["planilla"], e["nueva"]} and r.headers["x-filas"] == "4"
+    # Las tres exportaciones del panel mandan `incluir_sin_autorizacion=1`
+    raiz = Path(__file__).resolve().parents[1]
+    assert "export const EXPORTAR_TODAS = Object.freeze({ incluir_sin_autorizacion: 1 });" in (raiz / "web/js/ui.js").read_text(encoding="utf-8")
+    for vista, llamada in (("personas.js", "descargar('/api/exportar.xlsx', { ...f, ...EXPORTAR_TODAS })"),
+                           ("importar.js", "descargar('/api/exportar.xlsx', EXPORTAR_TODAS)"),
+                           ("mapa.js", "descargar('/api/exportar.xlsx', { ...estado.filtros, ...zonaParams(), ...EXPORTAR_TODAS })")):
+        assert llamada in (raiz / "web/js/vistas" / vista).read_text(encoding="utf-8"), vista
+
+
+
+def test_el_aviso_de_la_exportacion_dice_las_filas():
+    """El texto del aviso tras exportar (`textoExportacion` de web/js/ui.js) con lo que `descargar` (web/js/api.js) lee
+    de la cabecera `X-Filas`; sin ella, el aviso de siempre."""
+    import json
+    import subprocess
+    from pathlib import Path
+    raiz = Path(__file__).resolve().parents[1]
+    api = (raiz / "web/js/api.js").read_text(encoding="utf-8")
+    assert "entero('x-filas')" in api and "omitidas" not in api
+    guion = ("import { readFileSync } from 'node:fs';\n"
+             "const { textoExportacion } = await import('./web/js/ui.js');\n"
+             "console.log(JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).map((e) => textoExportacion(e))));")
+    entradas = [{"filas": 798}, {"filas": 1}, {"filas": 1234}, {"nombre": "asistentes.csv", "filas": None}, None]
+    r = subprocess.run(["node", "--input-type=module", "-e", guion], input=json.dumps(entradas), cwd=raiz,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert json.loads(r.stdout) == [
+        "Excel con 798 personas (quedó registrada en la auditoría).",
+        "Excel con 1 persona (quedó registrada en la auditoría).",
+        "Excel con 1.234 personas (quedó registrada en la auditoría).",
+        "Exportación lista (quedó registrada en la auditoría)",
+        "Exportación lista (quedó registrada en la auditoría)"]
 
 
 def test_el_resumen_de_otro_periodo_y_el_administrador(sesion, equipo):

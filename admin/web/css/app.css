@@ -838,6 +838,8 @@ details.bloque.secundario > summary { color: var(--muted); }
 .af-tipo { flex: none; }
 .af-tipo button { padding: 6px 12px; font-size: 13.5px; }
 .af-tipo button b { font-variant-numeric: tabular-nums; margin-left: 3px; }
+/* El total de cada periodo en su chip: personas registradas o modificadas, cada una una vez */
+.af-total { margin-left: 6px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .af-fechas { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .af-fechas label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 650; }
 .af-fechas .entrada { width: 150px; }
@@ -880,7 +882,7 @@ details.bloque.secundario > summary { color: var(--muted); }
 .sub-tarjeta.primera { margin-top: 0; }
 
 /* Actividad del equipo: hoy en grande, los otros periodos en una tabla chica, la serie por día y quién */
-.act-cuerpo { display: grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr) minmax(190px, 240px); gap: 18px 28px; align-items: start; }
+.act-cuerpo { display: grid; grid-template-columns: minmax(250px, 290px) minmax(0, 1fr) minmax(190px, 240px); gap: 18px 28px; align-items: start; }
 .act-rotulo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; font-weight: 700; text-transform: uppercase;
   letter-spacing: .05em; color: var(--muted); margin-bottom: 10px; }
 .act-rotulo .af-leyenda { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
@@ -890,11 +892,17 @@ details.bloque.secundario > summary { color: var(--muted); }
 @media (hover: hover) { .act-cifra:hover { border-color: var(--axis); } }
 .act-n { font-size: 30px; font-weight: 800; letter-spacing: -.025em; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .act-t { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+/* El total de hoy bajo las dos cifras: las personas registradas o modificadas, cada una una vez */
+.act-distintas { display: inline-flex; align-items: baseline; gap: 5px; min-height: 28px; margin-top: 8px; font-size: 13.5px; color: var(--ink-2); }
+.act-distintas b { color: var(--ink); font-weight: 750; font-variant-numeric: tabular-nums; }
 .act-periodos { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13.5px; }
 .act-periodos th, .act-periodos td { padding: 5px 0; border-top: 1px solid var(--line-soft); }
 .act-periodos thead th { border-top: 0; font-size: 11.5px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .act-periodos tbody th { text-align: left; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
-.act-periodos .num { text-align: right; font-variant-numeric: tabular-nums; width: 26%; }
+.act-periodos .num { text-align: right; font-variant-numeric: tabular-nums; width: 17%; padding-left: 8px; }
+/* La tercera columna, el total del periodo: más ancha, para que su título no quede pegado al punto de la columna de
+   modificadas */
+.act-periodos .num:last-child { width: 34%; }
 .act-periodos td a { font-weight: 700; }
 .act-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 14px; }
 .act-lista li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -917,6 +925,9 @@ details.bloque.secundario > summary { color: var(--muted); }
 .tarjeta-actividad { container: actividad / inline-size; }
 @container actividad (max-width: 1000px) { .act-cuerpo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .act-serie { grid-column: 1 / -1; order: 3; } }
 @container actividad (max-width: 540px) { .act-cuerpo { grid-template-columns: minmax(0, 1fr); } }
+/* En el celular más angosto (320 px) las tres cifras de cada periodo no caben junto a «Últimos 30 días» si pasan de mil:
+   el renglón dice «30 días», como el chip de Habitantes */
+@container actividad (max-width: 290px) { .act-ultimos { display: none; } }
 /* En el celular, los últimos seis días (cinco en una pantalla de 320 px): cada día sigue siendo un blanco de 44 px */
 @media (max-width: 640px) { .serie-dia:nth-of-type(-n+8) { display: none; } }
 @media (max-width: 350px) { .serie-dia:nth-of-type(-n+9) { display: none; } }
@@ -972,7 +983,7 @@ dialog .cab .cerrar-dialogo svg { width: 20px; height: 20px; }
 
 /* Los avisos son solo texto: no atajan el toque ni el clic a lo que tapan mientras se ven («Guardar cambios», el pie
    del menú abierto) */
-.avisos { pointer-events: none; }
+.avisos { pointer-events: none; max-width: calc(100vw - 36px); }
 /* Avisos (P9): en la ficha del celular van encima de la barra de acciones, no sobre ella. agente.css los baja a 18 px
    cuando su botón sube a la barra de arriba: esta regla le gana (con el panel del asistente abierto manda la suya) */
 @media (max-width: 900px) {
@@ -991,6 +1002,7 @@ dialog .cab .cerrar-dialogo svg { width: 20px; height: 20px; }
   /* Los chips de «Registradas y modificadas» y cada día de la serie del Panel */
   .af-chip { min-height: 44px; min-width: 44px; justify-content: center; }
   .serie-dia { min-width: 44px; }
+  .act-distintas { min-height: 44px; margin-top: 2px; align-items: center; }
   .barra-movil button { min-width: 44px; min-height: 44px; }
   .leyenda a, .tarjeta > header a { display: inline-flex; align-items: center; min-height: 44px; }
   .tarjeta > header a { margin-block: -12px; }

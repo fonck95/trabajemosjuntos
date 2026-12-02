@@ -95,6 +95,17 @@ export function avisoError(err, ms = 6000) {
   aviso(err?.message || 'Error inesperado', 'error', ms);
 }
 
+/** El texto del aviso tras exportar a Excel (`r`: lo que devuelve `descargar` de api.js): cuántas personas lleva el
+ * archivo, que es el total de la lista con los mismos filtros. Si la respuesta no trae la cifra, el aviso de siempre. */
+export function textoExportacion(r) {
+  if (r?.filas == null) return 'Exportación lista (quedó registrada en la auditoría)';
+  return `Excel con ${num(r.filas)} ${r.filas === 1 ? 'persona' : 'personas'} (quedó registrada en la auditoría).`;
+}
+
+/** Los parámetros de las exportaciones del panel (Habitantes, la base única y el mapa): traen a todas las personas de
+ * lo filtrado, también a quien marcó «No autorizó» (la autorización no cuenta para exportar ni para contar). */
+export const EXPORTAR_TODAS = Object.freeze({ incluir_sin_autorizacion: 1 });
+
 /**
  * Diálogo modal. `cuerpo` es HTML (crudo); devuelve {el, cerrar, listo} donde `listo` resuelve al cerrar.
  *

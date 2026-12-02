@@ -24,7 +24,7 @@ import { api, descargar, ErrorApi, nuevaClave, puede, registrarPendiente, sesion
 import { refrescarInsignias } from '../app.js';
 import { url } from '../base.js';
 import { ETIQUETAS_CAMPOS } from '../modelo.js';
-import { $, $$, aviso, avisoError, confirmar, dialogo, fecha, hayEscrito, html, icono, montar, num } from '../ui.js';
+import { $, $$, aviso, avisoError, confirmar, dialogo, EXPORTAR_TODAS, fecha, hayEscrito, html, icono, montar, num, textoExportacion } from '../ui.js';
 
 const MAX_ARCHIVOS = 6; // el servidor procesa como máximo 6 archivos por importación
 const TIPOS = { tramites: 'trámites', cedulas: 'base con cédula', general: 'base general de la campaña', planilla: 'planilla de campo' };
@@ -1339,7 +1339,7 @@ export async function vistaImportar(el, { q } = {}) {
       </section>` : ''}
       ${puede('exportar') ? html`<section class="tarjeta c-5">
         <h2>Exportar</h2>
-        <p class="sec">La base única completa en Excel: datos de contacto, dirección normalizada, coordenadas, precisión, necesidades, listas, reuniones y campos propios. Para exportar un grupo, aplique filtros en <a href="/personas" data-ruta>Habitantes</a> y exporte desde allí. Las exportaciones omiten a quien marcó «No autorizó» el tratamiento de sus datos.</p>
+        <p class="sec">La base única completa en Excel: datos de contacto, dirección normalizada, coordenadas, precisión, necesidades, listas, reuniones y campos propios. Para exportar un grupo, aplique filtros en <a href="/personas" data-ruta>Habitantes</a> y exporte desde allí.</p>
         <button class="btn oscuro" id="exportar">${icono('descargar')} Descargar base única (.xlsx)</button>
         <div class="aviso-legal" style="margin-top:16px">Cada exportación queda en la auditoría. Comparta el archivo solo por canales seguros y bórrelo cuando ya no lo necesite.</div>
       </section>` : ''}
@@ -1405,7 +1405,7 @@ export async function vistaImportar(el, { q } = {}) {
     if (b) confirmarAutorizaciones(b.dataset.confirmar, Number(b.dataset.n), recargarHistorial);
   });
   $('#exportar', el)?.addEventListener('click', async () => {
-    try { await descargar('/api/exportar.xlsx'); aviso('Exportación lista'); } catch (e) { aviso(e.message, 'error'); }
+    try { aviso(textoExportacion(await descargar('/api/exportar.xlsx', EXPORTAR_TODAS)), 'ok', 7000); } catch (e) { aviso(e.message, 'error'); }
   });
   return limpiarFotos;
 }
