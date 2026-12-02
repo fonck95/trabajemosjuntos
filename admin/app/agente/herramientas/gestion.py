@@ -526,7 +526,8 @@ class FiltrosBase(_Entrada):
     # Registradas y modificadas (la barra de Habitantes): entre dos días de Colombia, incluidos, y por quién
     cambio_tipo: Literal["creado", "actualizado"] | None = Field(
         None, description="Con cambio_desde, cambio_hasta o cambio_por: solo las registradas (creado) o solo las "
-                          "modificadas después de su registro (actualizado); sin él, las dos")
+                          "modificadas que ya existían antes (actualizado); sin él, las intervenidas: las dos, que "
+                          "son la suma de las otras")
     cambio_desde: Fecha | None = Field(None, description="Registradas o modificadas desde ese día (AAAA-MM-DD)")
     cambio_hasta: Fecha | None = Field(None, description="Hasta ese día (AAAA-MM-DD); para un solo día, el mismo")
     cambio_por: IdOCero | None = Field(None, description="Registradas o modificadas por ese usuario (uid; 0 = el "

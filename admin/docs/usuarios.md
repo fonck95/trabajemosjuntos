@@ -128,7 +128,7 @@ los suyos en **Mi cuenta**. Los indicadores de los trabajadores son datos person
 
 **De la cifra a las fichas.** Para ver *cuáles* son las fichas que alguien registró o modificó no hace falta contarlas
 aquí: en **Habitantes**, la barra **Registradas y modificadas** (administrador y coordinadores) las lista por periodo
-(hoy, ayer, 7 o 30 días, o dos fechas), por tipo (registradas, modificadas o las dos) y por persona del equipo, con
+(hoy, ayer, 7 o 30 días, o dos fechas), por tipo (intervenidas, registradas o modificadas) y por persona del equipo, con
 cuándo y quién registró cada una y cuál fue su último cambio, y se exportan a Excel (solo el administrador). En
 **Usuarios**, las cifras «Creadas» y «Actualizadas» de cada fila, y los enlaces del detalle de un usuario, abren esa
 lista ya filtrada; y el **Panel** abre con la actividad del equipo de hoy. La lista muestra las fichas que siguen
@@ -140,11 +140,12 @@ Los filtros (`cambio_tipo`, `cambio_desde`, `cambio_hasta`, `cambio_por`) y el r
 
 ### El total de un periodo
 
-En la barra de Habitantes, la cifra de cada periodo (*Hoy*, *Ayer*, *7 días*, *30 días*) y la del botón **Todas** (el
-de defecto) son el **total**: las personas registradas o modificadas en esos días, cada una una sola vez (`las_dos` del
-resumen; `en_ambas` son las que están en «Registradas» y en «Modificadas»). «Registradas» y «Modificadas» son el
-detalle y no se suman: la ficha registrada y luego modificada en el periodo está en las dos. El Excel de esa lista trae
-a todas esas personas, y el aviso tras descargar dice cuántas lleva.
+En la barra de Habitantes, la cifra de cada periodo (*Hoy*, *Ayer*, *7 días*, *30 días*) y la del botón
+**Intervenidas** (el de defecto) son el **total**: las personas registradas o modificadas en esos días, cada una una
+sola vez (`las_dos` del resumen). **Registradas + Modificadas = Intervenidas**: «Modificadas» son las fichas que ya
+existían antes del periodo y se cambiaron en él; la que se registró en el periodo y luego se modificó cuenta solo en
+«Registradas». Lo mismo vale para cada persona del equipo («Quién»): sus registradas más sus modificadas son su total.
+El Excel de esa lista trae a todas esas personas, y el aviso tras descargar dice cuántas lleva.
 
 Crear, desactivar o cambiar el rol de un usuario (también de un coordinador) queda en la auditoría con quién lo hizo
 (`uid` y `rol`).

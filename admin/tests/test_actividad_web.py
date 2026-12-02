@@ -8,9 +8,10 @@ la barra puesta (periodo, tipo), el mismo total, lo más reciente primero y, en 
 nombre. En Usuarios, las cifras de un usuario enlazan a esa lista. El índice del Panel lleva a cada sección. En el
 celular, sin desborde. Un planillero no ve la barra ni la columna, y un enlace con esos filtros se le abre sin ellos.
 
-Sin sumar nada: cada periodo y el botón «Todas» (el de defecto) llevan el total, las personas registradas o
-modificadas, cada una una vez; el Panel trae ese total de cada periodo; y el Excel trae a todas las de la lista (también
-a quien marcó «No autorizó»), con el aviso de cuántas lleva.
+Cada periodo y el botón «Intervenidas» (el de defecto) llevan el total, las personas registradas o modificadas, cada
+una una vez, que es registradas + modificadas (la registrada en el periodo y luego modificada va solo en
+«Registradas»); el Panel trae ese total de cada periodo; y el Excel trae a todas las de la lista (también a quien
+marcó «No autorizó»), con el aviso de cuántas lleva.
 Sin errores de consola ni violaciones de la CSP. Solo datos inventados. Se salta si no hay Node con Playwright, salvo
 en el CI."""
 import json
@@ -101,7 +102,7 @@ const num = (t) => Number(String(t || '').replace(/\D/g, ''));
   await a.page.click('#actividad [data-periodo="fechas"]');
   salida.fechas = await a.page.evaluate(() => ({ visibles: !document.querySelector('#actividad .af-fechas').hidden,
     valores: [...document.querySelectorAll('#actividad [data-af]')].map((i) => i.value) }));
-  // «7 días» con «Todas»: la ficha registrada y después modificada cuenta en las dos cifras y una sola vez en «Todas»
+  // «7 días» con «Intervenidas»: la ficha registrada y después modificada cuenta una sola vez, en «Registradas»
   await a.page.click('#actividad [data-periodo="7d"]');
   await a.page.click('#actividad [data-tipo=""]');
   await a.page.waitForFunction(() => !/cambio_tipo=/.test(location.search)
@@ -202,8 +203,8 @@ def test_registradas_y_modificadas_en_el_panel_habitantes_y_usuarios(panel, cfg,
                                                          "actualizado_por": {"uid": 0, "usuario": cfg.usuario, "ts": cuando}}})
     db.auditoria.insert_one({"ts": cuando, "usuario": cfg.usuario, "uid": 0, "rol": "admin", "accion": "editar",
                              "entidad": "persona", "entidad_id": editada, "campos": ["telefono", "direccion"]})
-    # Otra de las viejas, registrada hace tres días y editada al día siguiente: en «7 días» (y en «30 días») está en
-    # «Registradas» y en «Modificadas». Marcó «No autorizó»: la barra, la lista y el Excel la cuentan igual
+    # Otra de las viejas, registrada hace tres días y editada al día siguiente: en «7 días» (y en «30 días») está solo
+    # en «Registradas». Marcó «No autorizó»: la barra, la lista y el Excel la cuentan igual
     en_ambas = sembradas[1]
     db.personas.update_one({"_id": en_ambas}, {"$set": {
         "creado_en": _ts(72), "actualizado_en": _ts(48), "consentimiento": "no",
@@ -228,11 +229,11 @@ def test_registradas_y_modificadas_en_el_panel_habitantes_y_usuarios(panel, cfg,
     assert pn["atender"] and all(h.startswith("/panel/") for _, h in pn["atender"]), pn["atender"]
     assert pn["secciones"][:2] == ["hoy", "base"] and "territorio" in pn["secciones"] and s["indice"] == "t-territorio"
 
-    # El total de hoy (2 registradas y 1 modificada, ninguna en las dos) con su enlace a «Todas», y el de cada periodo:
-    # en 7 y en 30 días, 3 registradas y 2 modificadas son 4 personas (una está en las dos), no 5
-    assert pn["distintas"][0] == "3 en total hoy", pn["distintas"]
+    # El total de hoy (2 registradas + 1 modificada) con su enlace a «Intervenidas», y el de cada periodo: en 7 y en 30
+    # días, 3 registradas + 1 modificada = 4 (la registrada hace tres días y editada después va solo en registradas)
+    assert pn["distintas"][0] == "3 intervenidas hoy", pn["distintas"]
     assert f"cambio_desde={hoy}&cambio_hasta={hoy}" in pn["distintas"][1] and "cambio_tipo" not in pn["distintas"][1]
-    assert pn["periodos"] == [["Ayer", "0", "0", "0"], ["Últimos 7 días", "3", "2", "4"], ["Últimos 30 días", "3", "2", "4"]]
+    assert pn["periodos"] == [["Ayer", "0", "0", "0"], ["Últimos 7 días", "3", "1", "4"], ["Últimos 30 días", "3", "1", "4"]]
     assert ["cambio_tipo=creado" in h for h in pn["enlaces_periodo"]] == [True, False, False]
     assert "cambio_tipo=actualizado" in pn["enlaces_periodo"][1] and "cambio_tipo" not in pn["enlaces_periodo"][2]
 
@@ -242,8 +243,7 @@ def test_registradas_y_modificadas_en_el_panel_habitantes_y_usuarios(panel, cfg,
     assert reg["total"].startswith("2 personas") and f"cambio_desde={hoy}" in reg["ruta"]
     assert len(reg["registros"]) == 2 and all("Registrada" in x and "ana.campo" in x for x in reg["registros"])
     assert any(x.startswith("ana.campo") and "2 registradas y 0 modificadas" in x for x in reg["personas"]), reg["personas"]
-    # «Todas» lleva el total del periodo, y cada chip de periodo también (el de 7 días cuenta una vez a la que está en
-    # «Registradas» y en «Modificadas»)
+    # «Intervenidas» lleva el total del periodo, y cada chip de periodo también
     assert reg["las_dos"] == "3" and reg["chips"] == {"": None, "hoy": "3", "ayer": "0", "7d": "4", "30d": "4", "fechas": None}, reg
     # Una persona del equipo
     de_ana = s["de_ana"]
@@ -256,9 +256,9 @@ def test_registradas_y_modificadas_en_el_panel_habitantes_y_usuarios(panel, cfg,
     assert len(mod["registros"]) == 1 and "Modificada" in mod["registros"][0] and cfg.usuario in mod["registros"][0]
     assert "Editó teléfono, dirección" in mod["registros"][0], mod["registros"]
     assert s["fechas"] == {"visibles": True, "valores": [hoy, hoy]}
-    # «7 días» con «Todas»: la lista trae las 4 personas (no 3 + 2)
+    # «7 días» con «Intervenidas»: la lista trae las 4 personas, 3 registradas + 1 modificada
     siete = s["siete"]
-    assert siete["cifras"] == ["Todas 4", "Registradas 3", "Modificadas 2"], siete["cifras"]
+    assert siete["cifras"] == ["Intervenidas 4", "Registradas 3", "Modificadas 1"], siete["cifras"]
     assert (siete["periodo"], siete["tipo"], siete["las_dos"]) == ("7d", "", "4") and siete["total"].startswith("4 personas")
     assert "cambio_tipo" not in siete["ruta"] and len(siete["registros"]) == 4
     # El Excel de esa lista trae a las 4, también a la que marcó «No autorizó», y el aviso lo dice
@@ -283,7 +283,7 @@ def test_registradas_y_modificadas_en_el_panel_habitantes_y_usuarios(panel, cfg,
     mp = s["movil_personas"]
     assert mp["desborde"] <= 0 and mp["periodo"] == "hoy" and mp["chips"] and all(h >= 44 for h in mp["chips"]), mp
     assert mp["total_hoy"] == "3", mp
-    assert [t for t, _ in mp["tipos"]] == ["Todas 3", "Registradas 2", "Modificadas 1"] and all(h >= 44 for _, h in mp["tipos"]), mp
+    assert [t for t, _ in mp["tipos"]] == ["Intervenidas 3", "Registradas 2", "Modificadas 1"] and all(h >= 44 for _, h in mp["tipos"]), mp
 
     # El planillero: sin barra, sin columna y sin el orden «registrados recientemente»; los filtros del enlace se quitan
     pl = s["planillero"]

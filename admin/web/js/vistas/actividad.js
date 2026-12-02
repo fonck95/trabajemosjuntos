@@ -2,8 +2,9 @@
 // Panel, sin ir a Usuarios. La barra de Habitantes elige el periodo (hoy, ayer, 7 o 30 días, o dos fechas), qué fichas
 // (las registradas, las modificadas o las dos) y quién lo hizo; cada cifra es el total que la lista muestra con ese
 // filtro (`GET /api/personas/actividad`, que cuenta con la misma consulta de `GET /api/personas`). La cifra de cada
-// periodo y la de «Todas» (la de defecto) son el total: las personas registradas o modificadas, cada una una vez
-// (`las_dos`), que es lo que trae el Excel. «Registradas» y «Modificadas» son el detalle. La tarjeta del Panel trae
+// periodo y la de «Intervenidas» (la de defecto) son el total: las personas registradas o modificadas, cada una una
+// vez (`las_dos`), que es lo que trae el Excel. «Registradas» + «Modificadas» = «Intervenidas»: las modificadas no
+// incluyen a las registradas en el mismo periodo, así que nadie cuenta dos veces. La tarjeta del Panel trae
 // lo mismo con la serie de los últimos 14 días. Los filtros que viajan en la dirección son `cambio_tipo`, `cambio_desde`, `cambio_hasta` y
 // `cambio_por` (app/api/filtros.py).
 import { api, nombreRol } from '../api.js';
@@ -20,9 +21,9 @@ export const COLOR = { registradas: 'var(--s1)', modificadas: 'var(--s2)' };
 const PERIODOS = [['hoy', 'Hoy'], ['ayer', 'Ayer'], ['7d', '7 días'], ['30d', '30 días']];
 const NOMBRE_PERIODO = { hoy: 'hoy', ayer: 'ayer', '7d': 'en los últimos 7 días', '30d': 'en los últimos 30 días' };
 const DIAS = { hoy: [0, 0], ayer: [1, 1], '7d': [6, 0], '30d': [29, 0] };
-// [valor de `cambio_tipo`, rótulo del botón, la cifra del resumen que lleva]. «Todas» va primero y es la de defecto:
-// toda ficha registrada o modificada en el periodo, una vez cada una (lo que trae el Excel)
-const TIPOS = [['', 'Todas', 'las_dos'], ['creado', 'Registradas', 'registradas'], ['actualizado', 'Modificadas', 'modificadas']];
+// [valor de `cambio_tipo`, rótulo del botón, la cifra del resumen que lleva]. «Intervenidas» va primero y es la de
+// defecto: toda ficha registrada o modificada en el periodo, una vez cada una (lo que trae el Excel)
+const TIPOS = [['', 'Intervenidas', 'las_dos'], ['creado', 'Registradas', 'registradas'], ['actualizado', 'Modificadas', 'modificadas']];
 
 const mover = (iso, dias) => new Date(Date.parse(`${iso}T12:00:00Z`) + dias * 864e5).toISOString().slice(0, 10);
 const esDia = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
@@ -113,9 +114,9 @@ export function celdaRegistro(p) {
 
 // Dos cifras con su punto de color: registradas y modificadas (el lector de pantalla las oye con su nombre)
 const par = (r, m) => html`<span class="af-n" aria-hidden="true"><i style="background:${COLOR.registradas}"></i>${num(r)}<i style="background:${COLOR.modificadas}"></i>${num(m)}</span><span class="sr">: ${num(r)} registradas y ${num(m)} modificadas</span>`;
-// El total de un periodo: las personas registradas o modificadas en él, cada una una vez (lo que lista «Todas» y lo que
-// trae el Excel). Es la cifra de cada chip de periodo, para no tener que sumar nada
-const QUE_ES_TOTAL = 'Personas registradas o modificadas, cada una una sola vez: lo que trae el Excel';
+// El total de un periodo: las intervenidas, registradas + modificadas, cada una una vez (lo que lista «Intervenidas» y
+// lo que trae el Excel). Es la cifra de cada chip de periodo
+const QUE_ES_TOTAL = 'Intervenidas: registradas + modificadas, cada persona una sola vez. Es lo que trae el Excel';
 const total = (n) => html` <b class="af-total">${num(n)}</b>`;
 const leyenda = () => html`<span class="af-leyenda"><span><i style="background:${COLOR.registradas}"></i>registradas</span><span><i style="background:${COLOR.modificadas}"></i>modificadas</span></span>`;
 
@@ -155,7 +156,7 @@ export function barraActividad(el, { f, usuarios = [], alCambiar }) {
     const delRango = d && d.desde === (f.cambio_desde || '') && d.hasta === (f.cambio_hasta || '') ? d : null;
     const lista = delRango?.usuarios || [];
     const elegido = f.cambio_por != null ? lista.find((u) => String(u.uid) === String(f.cambio_por)) : null;
-    const cifras = f.cambio_por != null ? elegido || (delRango ? { registradas: 0, modificadas: 0, las_dos: 0, en_ambas: 0 } : null) : delRango;
+    const cifras = f.cambio_por != null ? elegido || (delRango ? { registradas: 0, modificadas: 0, las_dos: 0 } : null) : delRango;
     const personas = f.cambio_por != null && !elegido
       ? [{ uid: f.cambio_por, usuario: nombreDe(f.cambio_por), registradas: delRango ? 0 : null, modificadas: delRango ? 0 : null }, ...lista]
       : lista;
@@ -281,7 +282,7 @@ function serieDias(serie) {
 }
 
 /** La tarjeta «Actividad del equipo» del Panel: hoy, ayer, 7 y 30 días con enlaces a Habitantes (registradas,
- * modificadas y las personas distintas de cada periodo, que no son la suma de las otras dos), la serie por día y quién
+ * modificadas y el total de intervenidas de cada periodo, que es la suma de las otras dos), la serie por día y quién
  * registró y modificó hoy. `d` es la respuesta de `pedirActividad()`. */
 export function tarjetaActividad(d) {
   const hoy = d.periodos.find((p) => p.clave === 'hoy') || { registradas: 0, modificadas: 0, desde: d.hoy, hasta: d.hoy };
@@ -296,7 +297,7 @@ export function tarjetaActividad(d) {
       <div class="act-hoy">
         <div class="act-rotulo">Hoy · ${fecha(d.hoy)}</div>
         <div class="act-cifras">${cifra(hoy, 'creado', 'registradas')}${cifra(hoy, 'actualizado', 'modificadas')}</div>
-        ${hoy.las_dos != null ? html`<a class="act-distintas" href="${enlaceActividad({ desde: hoy.desde, hasta: hoy.hasta })}" data-ruta title="${QUE_ES_TOTAL}"><b>${num(hoy.las_dos)}</b> en total hoy</a>` : ''}
+        ${hoy.las_dos != null ? html`<a class="act-distintas" href="${enlaceActividad({ desde: hoy.desde, hasta: hoy.hasta })}" data-ruta title="${QUE_ES_TOTAL}"><b>${num(hoy.las_dos)}</b> intervenidas hoy</a>` : ''}
         <table class="act-periodos"><thead><tr><th scope="col"><span class="sr">Periodo</span></th>
             <th scope="col" class="num"><i class="punto-serie" style="background:${COLOR.registradas}" aria-hidden="true"></i><span class="sr">Registradas</span></th>
             <th scope="col" class="num"><i class="punto-serie" style="background:${COLOR.modificadas}" aria-hidden="true"></i><span class="sr">Modificadas</span></th>
