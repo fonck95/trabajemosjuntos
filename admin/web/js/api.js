@@ -335,7 +335,8 @@ export async function flujo(ruta, cuerpo, { alEvento, signal = null, inactividad
   }
 }
 
-/** Descarga un archivo de la API (exportaciones) respetando la sesión. */
+/** Descarga un archivo de la API (exportaciones) respetando la sesión. Devuelve `{nombre, filas}`: el nombre del
+ * archivo y, si la respuesta lo dice (`X-Filas` de /api/exportar.xlsx), cuántas filas lleva; si no lo dice, null. */
 export async function descargar(ruta, params) {
   const r = await fetch(url(conParams(ruta, params)), { credentials: 'same-origin' });
   if (!r.ok) {
@@ -350,6 +351,8 @@ export async function descargar(ruta, params) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(enlace), 2000);
+  const entero = (cabecera) => { const v = r.headers.get(cabecera); return /^\d+$/.test(v || '') ? Number(v) : null; };
+  return { nombre, filas: entero('x-filas') };
 }
 
 // ───────── Borrador del formulario abierto (decisión 10.1.2) ─────────

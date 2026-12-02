@@ -133,10 +133,18 @@ cuándo y quién registró cada una y cuál fue su último cambio, y se exportan
 **Usuarios**, las cifras «Creadas» y «Actualizadas» de cada fila, y los enlaces del detalle de un usuario, abren esa
 lista ya filtrada; y el **Panel** abre con la actividad del equipo de hoy. La lista muestra las fichas que siguen
 activas y cuenta como modificación cualquier cambio que quedó en el historial de la ficha (también una asistencia o
-un acercamiento) que no sea su propio registro, así que su total puede diferir un poco del indicador «Actualizadas»,
-que solo cuenta los cambios de datos. Lo cargado de una planilla es de quien la capturó, como en los indicadores.
+un acercamiento) que no sea su propio registro, así que su total puede diferir del indicador «Actualizadas», que solo
+cuenta los cambios de datos. Lo cargado de una planilla es de quien la capturó, como en los indicadores.
 Los filtros (`cambio_tipo`, `cambio_desde`, `cambio_hasta`, `cambio_por`) y el resumen
 (`GET /api/personas/actividad`, con el permiso `usuarios.gestionar`) no son de planilleros ni consultores.
+
+### El total de un periodo
+
+En la barra de Habitantes, la cifra de cada periodo (*Hoy*, *Ayer*, *7 días*, *30 días*) y la del botón **Todas** (el
+de defecto) son el **total**: las personas registradas o modificadas en esos días, cada una una sola vez (`las_dos` del
+resumen; `en_ambas` son las que están en «Registradas» y en «Modificadas»). «Registradas» y «Modificadas» son el
+detalle y no se suman: la ficha registrada y luego modificada en el periodo está en las dos. El Excel de esa lista trae
+a todas esas personas, y el aviso tras descargar dice cuántas lleva.
 
 Crear, desactivar o cambiar el rol de un usuario (también de un coordinador) queda en la auditoría con quién lo hizo
 (`uid` y `rol`).
@@ -147,3 +155,9 @@ Exporta solo el administrador: `GET /api/exportar.xlsx` y `GET /api/reuniones/{i
 `exportar`, que nadie más tiene (el coordinador, los planilleros y los consultores reciben 403 y no ven los botones). Las **listas** y los **datos sensibles** salen solo si se marcan y se
 escribe un motivo; incluir a quien no autorizó admite un motivo opcional (por defecto, «operación interna»). Todo queda
 en la auditoría, y lo buscado se guarda solo como su largo, nunca en claro.
+
+Las exportaciones del panel (Habitantes, «Descargar base única» y el mapa) traen a **todas** las personas de lo
+filtrado, también a quien marcó «No autorizó» (la autorización no cuenta para exportar ni para contar): las filas del
+Excel son el total de la lista. La respuesta lo dice en la cabecera `X-Filas`, y el aviso tras descargar también
+(«Excel con 798 personas»). Quien llame a `GET /api/exportar.xlsx` sin `incluir_sin_autorizacion=1` sigue recibiendo
+lo filtrado sin quienes no autorizaron.

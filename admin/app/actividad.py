@@ -8,11 +8,18 @@ abre no pueden diferir.
 
 * `periodos`: hoy, ayer, los últimos 7 días y los últimos 30 (días de Colombia, incluidos).
 * `serie`: los últimos `DIAS_SERIE` días, uno por uno, para la gráfica del Panel.
-* `usuarios`: quién registró y quién modificó en el periodo pedido (por defecto, hoy), de más a menos. Lo cargado de
-  una planilla es de quien la capturó, como en los indicadores de Usuarios.
+* `detalle`: el periodo pedido (por defecto, hoy), con `usuarios`: quién registró y quién modificó, de más a menos. Lo
+  cargado de una planilla es de quien la capturó, como en los indicadores de Usuarios.
 
-Una persona modificada dos días cuenta en los dos: la serie no suma al total del periodo. Y una ficha registrada y
-luego modificada por la misma persona cuenta en las dos columnas.
+Cada periodo, el detalle y cada persona del equipo traen además (`cuentas`):
+
+* `las_dos`: el **total** del periodo, las personas registradas o modificadas, cada una una vez. Es el total de la
+  lista con `cambio_tipo` vacío (el botón «Todas», el de defecto) y las filas del Excel de Habitantes con ese periodo,
+  que trae a todas (también a quien marcó «No autorizó»).
+* `en_ambas`: las que están en «Registradas» y en «Modificadas» (la ficha registrada en el periodo y modificada después
+  de `filtros.MARGEN_ALTA`): `registradas + modificadas − las_dos`.
+
+Una persona modificada dos días cuenta en los dos: la serie no suma al total del periodo.
 """
 from __future__ import annotations
 
@@ -30,10 +37,30 @@ PERIODOS = (("hoy", 0, 0), ("ayer", 1, 1), ("7d", 6, 0), ("30d", 29, 0))
 MAX_DIAS = 366
 
 
-def contar(db: Database, tipo: str, desde: str | None, hasta: str | None, por: int | None = None) -> int:
-    """Cuántas personas lista Habitantes con ese filtro de cambio (y los de defecto: las vigentes)."""
+# Cada cifra de un periodo y el `cambio_tipo` de la lista que la da (None: «Las dos»)
+TIPOS = (("registradas", "creado"), ("modificadas", "actualizado"), ("las_dos", None))
+
+
+def contar(db: Database, tipo: str | None, desde: str | None, hasta: str | None, por: int | None = None) -> int:
+    """Cuántas personas lista Habitantes con ese filtro de cambio (y los de defecto: las vigentes). `tipo` None: las
+    registradas o modificadas («Las dos»), cada persona una vez."""
     f = F.preparar(db, F.Filtros(cambio_tipo=tipo, cambio_desde=desde, cambio_hasta=hasta, cambio_por=por))
     return db.personas.count_documents(F.filtro(f))
+
+
+def cuentas(db: Database, desde: str | None, hasta: str | None, por: int | None = None) -> dict:
+    """Las cifras de un periodo (y, con `por`, de una persona del equipo): `registradas`, `modificadas`, `las_dos`
+    (personas distintas) y `en_ambas` (ver el docstring del módulo). Las tres primeras son `contar` con cada tipo, pero
+    preparando el filtro una sola vez: las fichas con un cambio auditado (`filtros.modificadas`) no dependen del tipo,
+    así que «Las dos» cuesta una consulta más, no otra pasada por la auditoría."""
+    f = F.preparar(db, F.Filtros(cambio_desde=desde, cambio_hasta=hasta, cambio_por=por))
+    n: dict[str, int] = {}
+    for clave, tipo in TIPOS:
+        f.cambio_tipo = tipo
+        n[clave] = db.personas.count_documents(F.filtro(f))
+    # La unión es exacta (la misma condición con «o»); el tope en 0 es por si la base cambia entre una cuenta y otra
+    n["en_ambas"] = max(0, n["registradas"] + n["modificadas"] - n["las_dos"])
+    return n
 
 
 def _inicio(d: date) -> str:
@@ -109,21 +136,23 @@ def _autores(db: Database, ini: str, fin: str) -> list[int]:
 
 
 def por_usuario(db: Database, desde: str, hasta: str, admin: str | None = None) -> list[dict]:
-    """Registradas y modificadas por cada persona del equipo entre `desde` y `hasta`, de más a menos. `admin`: el
-    nombre de usuario del administrador (su uid es 0 y no está en `usuarios`)."""
+    """Registradas y modificadas por cada persona del equipo entre `desde` y `hasta` (con sus personas distintas,
+    `las_dos`, y las que están en las dos listas, `en_ambas`), de más a menos. `admin`: el nombre de usuario del
+    administrador (su uid es 0 y no está en `usuarios`)."""
     ini, fin = F.rango_cambio(desde, hasta)
     uids = _autores(db, ini, fin)
     conocidos = {u["_id"]: u for u in db.usuarios.find({"_id": {"$in": uids}}, {"usuario": 1, "nombre": 1, "rol": 1})}
     out = []
     for uid in uids:
-        r, m = contar(db, "creado", desde, hasta, uid), contar(db, "actualizado", desde, hasta, uid)
-        if not r and not m:
+        n = cuentas(db, desde, hasta, uid)
+        if not n["registradas"] and not n["modificadas"]:
             continue
         u = conocidos.get(uid) or {}
         es_admin = uid == 0
         out.append({"uid": uid, "usuario": u.get("usuario") or (admin if es_admin else None) or f"usuario {uid}",
                     "nombre": u.get("nombre") or ("Administrador" if es_admin else None),
-                    "rol": u.get("rol") or ("admin" if es_admin else None), "registradas": r, "modificadas": m})
+                    "rol": u.get("rol") or ("admin" if es_admin else None), "registradas": n["registradas"],
+                    "modificadas": n["modificadas"], "las_dos": n["las_dos"], "en_ambas": n["en_ambas"]})
     out.sort(key=lambda x: (-(x["registradas"] + x["modificadas"]), x["usuario"]))
     return out
 
@@ -146,14 +175,14 @@ def resumen(db: Database, desde: str | None = None, hasta: str | None = None, ad
     periodos = []
     for clave, atras_desde, atras_hasta in PERIODOS:
         pd, ph = (hoy - timedelta(days=atras_desde)).isoformat(), (hoy - timedelta(days=atras_hasta)).isoformat()
-        periodos.append({"clave": clave, "desde": pd, "hasta": ph, "registradas": contar(db, "creado", pd, ph),
-                         "modificadas": contar(db, "actualizado", pd, ph)})
+        n = cuentas(db, pd, ph)
+        periodos.append({"clave": clave, "desde": pd, "hasta": ph, "registradas": n["registradas"],
+                         "modificadas": n["modificadas"], "las_dos": n["las_dos"], "en_ambas": n["en_ambas"]})
     ds, hs = d.isoformat(), h.isoformat()
-    igual = next((p for p in periodos if p["desde"] == ds and p["hasta"] == hs), None)
+    # El periodo pedido, si es uno de los rápidos, ya está contado
+    n = next((p for p in periodos if p["desde"] == ds and p["hasta"] == hs), None) or cuentas(db, ds, hs)
     return {
         "hoy": hoy.isoformat(), "periodos": periodos, "serie": serie(db, hoy),
-        "detalle": {"desde": ds, "hasta": hs,
-                    "registradas": igual["registradas"] if igual else contar(db, "creado", ds, hs),
-                    "modificadas": igual["modificadas"] if igual else contar(db, "actualizado", ds, hs),
-                    "usuarios": por_usuario(db, ds, hs, admin)},
+        "detalle": {"desde": ds, "hasta": hs, "registradas": n["registradas"], "modificadas": n["modificadas"],
+                    "las_dos": n["las_dos"], "en_ambas": n["en_ambas"], "usuarios": por_usuario(db, ds, hs, admin)},
     }

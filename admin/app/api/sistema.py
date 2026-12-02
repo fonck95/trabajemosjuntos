@@ -354,9 +354,11 @@ def exportar(f: Filtros = Depends(filtros_query), incluir_sin_autorizacion: int 
         "filas": n, "filtros": filtros_auditables(f), "excluidas_sin_autorizacion": excluidas,
         "incluir_sin_autorizacion": bool(incluir_sin_autorizacion), "incluir_listas": bool(incluir_listas),
         "incluir_sensibles": bool(incluir_sensibles), "motivo": motivo})
+    # Cuántas filas lleva: el aviso de la interfaz lo dice («Excel con N personas»)
     return StreamingResponse(iter([buf.getvalue()]),
                              media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f'attachment; filename="base-unica-yondo-{bd.ahora()[:10]}.xlsx"'})
+                             headers={"Content-Disposition": f'attachment; filename="base-unica-yondo-{bd.ahora()[:10]}.xlsx"',
+                                      "X-Filas": str(n)})
 
 
 # ───────────────────────────── Catálogos, campos personalizados y etiquetas ─────────────────────────────
