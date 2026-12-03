@@ -5,9 +5,10 @@
   petición del alta (la autorización, el acercamiento de la reunión).
 * `cambio_por` atribuye como los indicadores de Usuarios: lo cargado de una planilla es de quien la capturó.
 * Cada cifra del resumen es el total que la lista da con ese filtro (periodos, serie por día y por persona).
-* `las_dos` es el total del periodo (el botón «Todas»): las personas registradas o modificadas, cada una una vez (el
-  total de la lista sin `cambio_tipo`); `en_ambas`, las que están en «Registradas» y en «Modificadas». El Excel de
-  Habitantes con ese periodo trae a todas (también a quien marcó «No autorizó») y lo dice en la cabecera `X-Filas`.
+* `las_dos` es el total del periodo (el botón «Intervenidas»): las personas registradas o modificadas, cada una una
+  vez (el total de la lista sin `cambio_tipo`), y es registradas + modificadas: la registrada en el periodo y luego
+  modificada cuenta solo en «Registradas». El Excel de Habitantes con ese periodo trae a todas (también a quien marcó
+  «No autorizó») y lo dice en la cabecera `X-Filas`.
 * Las filas de A y K traen cuándo y quién registró y actualizó, y con el filtro puesto su último cambio en esas
   fechas; las de P, nada de eso.
 Solo personas inventadas."""
@@ -91,8 +92,11 @@ def test_modificadas_no_cuenta_el_propio_registro(sesion, equipo):
     e = equipo
     hoy = {"cambio_desde": DIA(), "cambio_hasta": DIA()}
     assert _ids(sesion, cambio_tipo="creado", **hoy) == {e["nueva"], e["con_aut"], e["nueva_editada"], e["planilla"]}
-    # Ni la recién creada, ni la que solo tiene la autorización del alta; sí la creada hoy y editada horas después
-    assert _ids(sesion, cambio_tipo="actualizado", **hoy) == {e["editada"], e["acercada"], e["nueva_editada"]}
+    # Ni la recién creada, ni la que solo tiene la autorización del alta, ni la creada hoy y editada horas después (esa
+    # va en las registradas: nadie cuenta dos veces)
+    assert _ids(sesion, cambio_tipo="actualizado", **hoy) == {e["editada"], e["acercada"]}
+    # Para luis, que la editó y no la registró, sí es una modificada
+    assert e["nueva_editada"] in _ids(sesion, cambio_tipo="actualizado", cambio_por=e["luis"].uid, **hoy)
     assert _ids(sesion, **hoy) == {e["nueva"], e["con_aut"], e["editada"], e["acercada"], e["nueva_editada"], e["planilla"]}
     assert _ids(sesion, cambio_tipo="creado", cambio_desde=AYER(), cambio_hasta=AYER()) == {e["ayer"]}
 
@@ -171,9 +175,9 @@ def test_el_resumen_cuenta_lo_mismo_que_la_lista(sesion, equipo):
     a = r.json()
     assert a["hoy"] == DIA() and [p["clave"] for p in a["periodos"]] == ["hoy", "ayer", "7d", "30d"]
     hoy = a["periodos"][0]
-    assert (hoy["desde"], hoy["hasta"], hoy["registradas"], hoy["modificadas"]) == (DIA(), DIA(), 4, 3)
+    assert (hoy["desde"], hoy["hasta"], hoy["registradas"], hoy["modificadas"]) == (DIA(), DIA(), 4, 2)
     assert a["periodos"][1]["registradas"] == 1 and a["periodos"][2]["registradas"] == 5
-    assert len(a["serie"]) == actividad.DIAS_SERIE and a["serie"][-1] == {"dia": DIA(), "registradas": 4, "modificadas": 3}
+    assert len(a["serie"]) == actividad.DIAS_SERIE and a["serie"][-1] == {"dia": DIA(), "registradas": 4, "modificadas": 2}
     assert a["serie"][-2] == {"dia": AYER(), "registradas": 1, "modificadas": 0}
 
     def total(**params):
@@ -186,7 +190,7 @@ def test_el_resumen_cuenta_lo_mismo_que_la_lista(sesion, equipo):
         assert s["registradas"] == total(cambio_tipo="creado", cambio_desde=s["dia"], cambio_hasta=s["dia"]), s
         assert s["modificadas"] == total(cambio_tipo="actualizado", cambio_desde=s["dia"], cambio_hasta=s["dia"]), s
     d = a["detalle"]
-    assert (d["desde"], d["hasta"], d["registradas"], d["modificadas"]) == (DIA(), DIA(), 4, 3)
+    assert (d["desde"], d["hasta"], d["registradas"], d["modificadas"]) == (DIA(), DIA(), 4, 2)
     quien = {u["usuario"]: u for u in d["usuarios"]}
     assert set(quien) == {"ana.campo", "luis.rios"}
     assert (quien["ana.campo"]["registradas"], quien["ana.campo"]["modificadas"]) == (3, 1)
@@ -197,14 +201,16 @@ def test_el_resumen_cuenta_lo_mismo_que_la_lista(sesion, equipo):
         assert u["modificadas"] == total(cambio_tipo="actualizado", cambio_desde=DIA(), cambio_hasta=DIA(), cambio_por=u["uid"])
 
 
-def test_las_dos_son_las_personas_distintas_y_no_la_suma(sesion, equipo):
-    """«Registradas» + «Modificadas» cuenta dos veces a la ficha registrada y luego modificada en el periodo. `las_dos`
-    es el total de la lista sin `cambio_tipo` (el botón «Todas»), y `en_ambas`, las que están en las dos listas."""
+def test_registradas_mas_modificadas_son_las_intervenidas(sesion, equipo):
+    """«Registradas» + «Modificadas» = «Intervenidas» (`las_dos`, el total de la lista sin `cambio_tipo`): la ficha
+    registrada en el periodo y luego modificada cuenta solo en «Registradas», así que nadie cuenta dos veces. Igual
+    para cada persona del equipo."""
     e = equipo
     db = sesion.app.state.db
     hoy = {"cambio_desde": DIA(), "cambio_hasta": DIA()}
     registradas, modificadas = _ids(sesion, cambio_tipo="creado", **hoy), _ids(sesion, cambio_tipo="actualizado", **hoy)
-    assert registradas & modificadas == {e["nueva_editada"]}  # registrada a las 8:30 y editada a las 15:00
+    # Registrada a las 8:30 y editada a las 15:00: solo en «Registradas»
+    assert e["nueva_editada"] in registradas and not registradas & modificadas
     assert _ids(sesion, **hoy) == registradas | modificadas and len(registradas | modificadas) == 6
 
     def total(**params):
@@ -212,32 +218,41 @@ def test_las_dos_son_las_personas_distintas_y_no_la_suma(sesion, equipo):
 
     a = sesion.get("/api/personas/actividad").json()
     h = a["periodos"][0]
-    assert (h["registradas"], h["modificadas"], h["las_dos"], h["en_ambas"]) == (4, 3, 6, 1)
-    assert h["registradas"] + h["modificadas"] == 7 != h["las_dos"]  # la suma que no hay que hacer
+    assert (h["registradas"], h["modificadas"], h["las_dos"]) == (4, 2, 6) and "en_ambas" not in h
     for p in [*a["periodos"], a["detalle"]]:
         assert p["las_dos"] == total(cambio_desde=p["desde"], cambio_hasta=p["hasta"]), p
-        assert p["las_dos"] == p["registradas"] + p["modificadas"] - p["en_ambas"], p
-    # «7 días»: la de ayer se suma a las registradas; la que está en las dos sigue contando una vez
+        assert p["las_dos"] == p["registradas"] + p["modificadas"], p
+    # «7 días»: la de ayer se suma a las registradas
     d7, d30 = a["periodos"][2], a["periodos"][3]
-    assert (d7["registradas"], d7["modificadas"], d7["las_dos"], d7["en_ambas"]) == (5, 3, 7, 1)
-    # «30 días»: las dos viejas (de hace 20 días) también se registraron en el periodo. Las tres modificadas ya están
-    # entre las siete registradas: son 7 personas, no 10
-    assert (d30["registradas"], d30["modificadas"], d30["las_dos"], d30["en_ambas"]) == (7, 3, 7, 3)
-    d = a["detalle"]
-    assert (d["las_dos"], d["en_ambas"]) == (6, 1)
-    # Por persona del equipo: ana registró 3 y modificó otra; luis registró 1 y modificó 2 (una, la que registró ana)
-    quien = {u["usuario"]: u for u in d["usuarios"]}
-    assert (quien["ana.campo"]["las_dos"], quien["ana.campo"]["en_ambas"]) == (4, 0)
-    assert (quien["luis.rios"]["las_dos"], quien["luis.rios"]["en_ambas"]) == (3, 0)
-    for u in d["usuarios"]:
-        assert u["las_dos"] == total(cambio_por=u["uid"], **hoy), u
-        assert u["las_dos"] == u["registradas"] + u["modificadas"] - u["en_ambas"], u
-    # Las personas distintas del equipo tampoco son la suma de las de cada uno: a la «nueva y editada» la tocaron los dos
-    assert sum(u["las_dos"] for u in d["usuarios"]) == 7 > d["las_dos"]
-    # Quien registra y además modifica la misma ficha la lleva en sus dos cifras y una vez en `las_dos`
+    assert (d7["registradas"], d7["modificadas"], d7["las_dos"]) == (5, 2, 7)
+    # «30 días»: las dos viejas (de hace 20 días) también se registraron en el periodo, así que las que se modificaron
+    # hoy ya están entre las siete registradas: 7 + 0 = 7
+    assert (d30["registradas"], d30["modificadas"], d30["las_dos"]) == (7, 0, 7)
+    assert a["detalle"]["las_dos"] == 6
+    # Por persona del equipo: ana registró 3 y modificó otra; luis registró 1 y modificó 2 (una, la que registró ana:
+    # para él es una modificada)
+    quien = {u["usuario"]: u for u in a["detalle"]["usuarios"]}
+    assert (quien["ana.campo"]["registradas"], quien["ana.campo"]["modificadas"], quien["ana.campo"]["las_dos"]) == (3, 1, 4)
+    assert (quien["luis.rios"]["registradas"], quien["luis.rios"]["modificadas"], quien["luis.rios"]["las_dos"]) == (1, 2, 3)
+    for u in a["detalle"]["usuarios"]:
+        assert u["las_dos"] == total(cambio_por=u["uid"], **hoy) == u["registradas"] + u["modificadas"], u
+    # El total del equipo no es la suma del de cada uno: a la «nueva y editada» la tocaron los dos
+    assert sum(u["las_dos"] for u in a["detalle"]["usuarios"]) == 7 > a["detalle"]["las_dos"]
+    # Quien registra y además modifica la misma ficha la lleva solo en sus registradas
     _auditar(db, e["nueva"], "editar", ts(HOY(), 17), e["ana"].uid, "ana.campo", campos=["telefono"])
     ana = next(u for u in sesion.get("/api/personas/actividad").json()["detalle"]["usuarios"] if u["usuario"] == "ana.campo")
-    assert (ana["registradas"], ana["modificadas"], ana["las_dos"], ana["en_ambas"]) == (3, 2, 4, 1)
+    assert (ana["registradas"], ana["modificadas"], ana["las_dos"]) == (3, 1, 4)
+
+
+def test_la_serie_por_dia_tampoco_cuenta_dos_veces(sesion, equipo):
+    """En la serie del Panel, la ficha registrada y modificada el mismo día va solo en las registradas de ese día, como
+    en la lista de ese día."""
+    e = equipo
+    db = sesion.app.state.db
+    a = sesion.get("/api/personas/actividad").json()
+    s = a["serie"][-1]
+    h = a["periodos"][0]
+    assert (s["registradas"], s["modificadas"]) == (h["registradas"], h["modificadas"]) == (4, 2)
     # `cuentas` prepara el filtro una sola vez y da lo mismo que contar cada tipo por separado (la consulta de la lista)
     for por in (None, e["ana"].uid, e["luis"].uid, 0):
         n = actividad.cuentas(db, DIA(), DIA(), por)
@@ -246,7 +261,7 @@ def test_las_dos_son_las_personas_distintas_y_no_la_suma(sesion, equipo):
 
 def test_el_excel_de_habitantes_trae_todas_las_del_periodo(sesion, equipo):
     """El Excel de Habitantes con un periodo trae a todas las personas de la lista, también a quien marcó «No
-    autorizó»: sus filas son el total de «Todas» (`las_dos`) y lo dice la cabecera `X-Filas` (el aviso de la interfaz).
+    autorizó»: sus filas son el total de «Intervenidas» (`las_dos`) y lo dice la cabecera `X-Filas` (el aviso de la interfaz).
     Las tres exportaciones del panel (Habitantes, la base única y el mapa) piden incluirlas (`EXPORTAR_TODAS`)."""
     import io
     import json
@@ -259,7 +274,7 @@ def test_el_excel_de_habitantes_trae_todas_las_del_periodo(sesion, equipo):
     # Dos de las seis de hoy no autorizan: una que solo se registró y una que solo se modificó
     db.personas.update_many({"_id": {"$in": [e["nueva"], e["acercada"]]}}, {"$set": {"consentimiento": "no"}})
     d = sesion.get("/api/personas/actividad").json()["detalle"]
-    assert (d["registradas"], d["modificadas"], d["las_dos"]) == (4, 3, 6)  # la barra las cuenta, como la lista
+    assert (d["registradas"], d["modificadas"], d["las_dos"]) == (4, 2, 6)  # la barra las cuenta, como la lista
     assert sesion.get("/api/personas", params=hoy).json()["total"] == d["las_dos"]
 
     def exportar(**params):

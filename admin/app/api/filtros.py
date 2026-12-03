@@ -16,7 +16,8 @@ MongoDB, y el alcance de cada usuario.
   P y C reciben 403 con los de `FUENTES_VEDADAS`.
 * `cambio_desde` / `cambio_hasta` (días AAAA-MM-DD, hora de Colombia, los dos incluidos) con `cambio_tipo` y
   `cambio_por`: las fichas **registradas** (`creado`: `creado_en` en el rango), las **modificadas** (`actualizado`:
-  tuvieron un cambio en el rango que no es su propio registro) o las dos cosas (`cualquiera`, el de defecto). Con solo
+  tuvieron un cambio en el rango que no es su propio registro, y no se registraron en el rango) o las **intervenidas**,
+  las dos cosas (`cualquiera`, el de defecto). Registradas + modificadas = intervenidas: nadie cuenta dos veces. Con solo
   `cambio_desde`, hasta hoy; con solo `cambio_hasta`, desde siempre. Es lo que usan la barra «Registradas y
   modificadas» de Habitantes, el resumen de `GET /api/personas/actividad` y la exportación a Excel.
   - Una ficha cuenta como modificada si la auditoría tiene un cambio suyo en el rango (una edición, un teléfono, una
@@ -296,22 +297,22 @@ def filtro_cambio(rango: tuple[str, str], tipo: str | None, por: int | None, cam
     ini, fin = rango
     en_rango = {"$gte": ini, "$lt": fin}
     tipo = tipo if tipo in CAMBIO_TIPOS else "cualquiera"
-    o: list[dict] = []
-    if tipo != "actualizado":
-        creada = {"creado_en": en_rango}
-        if por is not None:  # la de una planilla es de quien la capturó
-            creada["$or"] = [{"creado_por.capturado_por": por},
-                             {"creado_por.capturado_por": None, "creado_por.uid": por}]
-        o.append(creada)
-    if tipo != "creado":
-        # Sin entrada propia en la auditoría: cambió en el rango y ya existía antes (sin «desde», cambió después de
-        # crearse)
-        ya_estaba = [{"creado_en": None},
-                     {"creado_en": {"$lt": ini}} if ini else {"$expr": {"$gt": ["$actualizado_en", "$creado_en"]}}]
-        o += [{"_id": {"$in": cambiadas}},
-              {"actualizado_en": en_rango, "$or": ya_estaba,
-               **({"actualizado_por.uid": por} if por is not None else {})}]
-    return {"$or": o}
+    creada: dict = {"creado_en": en_rango}
+    if por is not None:  # la de una planilla es de quien la capturó
+        creada["$or"] = [{"creado_por.capturado_por": por},
+                         {"creado_por.capturado_por": None, "creado_por.uid": por}]
+    if tipo == "creado":
+        return creada
+    # Sin entrada propia en la auditoría: cambió en el rango y ya existía antes (sin «desde», cambió después de crearse)
+    ya_estaba = [{"creado_en": None},
+                 {"creado_en": {"$lt": ini}} if ini else {"$expr": {"$gt": ["$actualizado_en", "$creado_en"]}}]
+    cambiada = {"$or": [{"_id": {"$in": cambiadas}},
+                        {"actualizado_en": en_rango, "$or": ya_estaba,
+                         **({"actualizado_por.uid": por} if por is not None else {})}]}
+    if tipo == "actualizado":
+        # Sin las registradas en el rango: así registradas + modificadas = las intervenidas, sin contar a nadie dos veces
+        return {"$and": [cambiada, {"$nor": [creada]}]}
+    return {"$or": [creada, cambiada]}
 
 
 def filtros_query(
