@@ -2173,8 +2173,9 @@ deja las huellas de las cédulas que trae (la «fila» 0, `planillas.N_DESCRIPCI
 cédula de esa persona (un volante, una captura) se encuentra igual, se borra su foto y su descripción deja de
 mostrarse. **Límite conocido**: una descripción que solo nombra a alguien, o trae solo su teléfono, no deja huella (las
 de nombre con teléfono son de una fila): esa foto se va con la foto, a las `retencion_horas` o al borrarla en la
-bandeja. `mcp_entregas` y
-`lecturas` se conservan (solo ids: dicen a quién se entregó, para responder un reclamo).
+bandeja. Eliminar un registro errado o de prueba (sin bloquear) solo suelta su fila: la fila y la foto quedan y se
+vuelve a cotejar. `mcp_entregas` y `lecturas` se conservan (solo ids: dicen a quién se entregó, para responder un
+reclamo).
 
 **Transferencia al proveedor del modelo.** Mandar datos personales a Mnemo y al proveedor de modelos de esa cuenta
 (o a Anthropic, en modo directo), terceros posiblemente en el exterior, es una transmisión internacional de datos

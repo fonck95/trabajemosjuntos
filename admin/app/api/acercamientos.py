@@ -664,7 +664,7 @@ def _conteo_periodo(db: Database, quien: Quien, desde: date, tratables: bool = F
 
 def _como_usuario(db: Database, uid: int) -> Quien:
     """A y K ven «Mi trabajo» de un usuario (el selector de 7.7): su rol, su alcance y sus conteos."""
-    u = db.usuarios.find_one({"_id": uid}, {"clave": 0})
+    u = db.usuarios.find_one({"_id": uid, "eliminado": {"$ne": True}}, {"clave": 0})  # un eliminado: 404
     if u is None or u.get("rol") not in acceso.ROLES:
         raise HTTPException(404, "El usuario no existe")
     asig = u.get("asignacion") or {}

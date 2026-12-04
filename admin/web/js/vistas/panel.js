@@ -16,15 +16,17 @@ const ACCIONES = {
   editar: 'editó', crear: 'creó', nota: 'anotó en', borrar_nota: 'borró una nota de', asistencia: 'registró asistencia de',
   quitar_asistencia: 'quitó la asistencia de', importar: 'importó datos', fusionar: 'unió fichas de', ubicar: 'ubicó en el mapa a',
   cruce_automatico: 'cruzó por nombre a', exportar: 'exportó la base', rechazar_coincidencia: 'descartó coincidencia de',
-  suprimir: 'suprimió', georreferenciar: 'recalculó ubicaciones', telefono_agregar: 'agregó un número a',
+  suprimir: 'suprimió', eliminar_persona: 'eliminó', georreferenciar: 'recalculó ubicaciones', telefono_agregar: 'agregó un número a',
   telefono_estado: 'marcó un número de', telefono_principal: 'cambió el número principal de', telefono_retirar: 'retiró un número de',
+  telefono_corregir: 'corrigió un número de', quitar_cedula_anterior: 'quitó una cédula anterior de',
   autorizacion: 'registró la autorización de', acercamiento: 'registró un acercamiento con', anular_acercamiento: 'anuló un acercamiento con',
   actualizacion_atendida: 'actualizó los datos pendientes de', situacion: 'reportó la situación de', no_disponible: 'marcó un dato no disponible de',
   reportar_duplicado: 'reportó un duplicado de', solicitud_crear: 'registró una solicitud de', solicitud_editar: 'respondió una solicitud de',
   resolver_conflicto: 'resolvió un conflicto de cédula de', ver_sensibles: 'consultó datos sensibles de', crear_usuario: 'creó un usuario',
-  editar_usuario: 'editó un usuario', restablecer_clave: 'restableció una clave', ajustes: 'cambió los ajustes',
+  editar_usuario: 'editó un usuario', eliminar_usuario: 'eliminó un usuario', restablecer_clave: 'restableció una clave', ajustes: 'cambió los ajustes',
   confirmar_autorizaciones: 'confirmó autorizaciones de una planilla', crear_area: 'dibujó una zona', editar_area: 'editó una zona',
   borrar_area: 'borró una zona', crear_puesto: 'creó un puesto', editar_puesto: 'editó un puesto',
+  borrar_puesto: 'borró un puesto',
 };
 const COLORES_SEXO = { F: 'var(--s2)', M: 'var(--s1)', N: 'var(--s7)', sin: 'var(--axis)' };
 const DEMOGRAFIA = { estado_civil: 'Estado civil', nivel_educativo: 'Nivel educativo', situacion_laboral: 'Situación laboral', estrato: 'Estrato', tenencia_vivienda: 'Tenencia de la vivienda', regimen_salud: 'Régimen de salud' };

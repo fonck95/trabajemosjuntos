@@ -19,13 +19,16 @@ def test_planillero_no_cambia_una_cedula_existente(sesion, como):
     assert p.patch(f"/api/personas/{pid}", json={"cedula": "92000111"}).status_code == 200  # la misma: nada cambia
     r = p.patch(f"/api/personas/{pid}", json={"motivo_cambio_cedula": "x"})
     assert r.status_code == 403
-    # A sí, con motivo; la anterior queda en cedulas_anteriores y en alternos
-    assert sesion.patch(f"/api/personas/{pid}", json={"cedula": "92000999"}).status_code == 422
-    f = sesion.patch(f"/api/personas/{pid}", json={"cedula": "92000999", "motivo_cambio_cedula": "Error de digitación"}).json()
+    # A sí, y sin motivo (la edición sin restricciones del administrador): la auditoría dice «Corrección del
+    # administrador»; la anterior queda en cedulas_anteriores y en alternos
+    r = sesion.patch(f"/api/personas/{pid}", json={"cedula": "92000999"})
+    assert r.status_code == 200, r.text
+    f = r.json()
     assert f["cedula"] == "92000999" and f["cedulas_anteriores"] == ["92000111"]
     assert any(a["campo"] == "cedula" and a["valor"] == "92000111" for a in f["alternos"])
     a = db.auditoria.find_one({"accion": "editar", "entidad_id": pid})
     assert "92000111" not in a["detalle"] and "92000999" not in a["detalle"]  # cédulas enmascaradas
+    assert "Corrección del administrador" in a["detalle"]
     # La vieja sigue ocupada: nadie más la usa
     r = sesion.post("/api/personas", json={"nombre": "Otra Persona Inventada", "cedula": "92000111", "forzar": True})
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "cedula_ocupada"

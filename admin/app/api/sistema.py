@@ -110,7 +110,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Database = De
         raise
     # Activo y clave temporal vigente se miran después de la clave: la respuesta es el mismo 401
     ok_usuario = (not ok_admin and u is not None and ok_clave and u.get("activo") is True
-                  and u.get("rol") in ROLES_USUARIO and not acceso.clave_vencida(u))
+                  and u.get("eliminado") is not True and u.get("rol") in ROLES_USUARIO and not acceso.clave_vencida(u))
     resolver_intento(db, iid, ip, ok_admin or ok_usuario, nh)
     if not (ok_admin or ok_usuario):
         # Lo escrito como usuario no se guarda (a veces es la clave): solo la cuenta, si existe
@@ -161,7 +161,8 @@ async def importar(request: Request, archivos: list[UploadFile] = File(...), cap
                    db: Database = Depends(obtener_db), adm: Quien = Depends(requiere("importar"))):
     cfg = request.app.state.cfg
     if capturado_por is not None:
-        planillero = await run_in_threadpool(db.usuarios.find_one, {"_id": capturado_por, "rol": "planillero"}, {"_id": 1})
+        planillero = await run_in_threadpool(db.usuarios.find_one, {"_id": capturado_por, "rol": "planillero",
+                                                                    "eliminado": {"$ne": True}}, {"_id": 1})
         if planillero is None:
             raise HTTPException(422, "«Capturado por» debe ser un planillero")
     tmp = Path(tempfile.mkdtemp(prefix="panel-import-"))

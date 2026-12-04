@@ -39,6 +39,11 @@
 // Los datos políticos (`agente_politicos`: tipo de persona, «Liderado por», listas, líderes y fuentes políticas) en el
 // asistente y por MCP: dos casillas, encendidas por defecto, que guarda el administrador (el coordinador las ve en solo
 // lectura). Cada rol los recibe solo como ya los ve en el panel.
+//
+// Los puestos de votación (A y K, `puestos.gestionar`): la tabla dice cuántos habitantes tiene cada uno (enlace a
+// Habitantes con ese puesto). «Editar» cambia también el código, y si las mesas bajan avisa cuántos habitantes quedaron
+// con una mesa mayor (no los cambia). «Borrar» es un solo diálogo: con habitantes, se elige si pasan a otro puesto de la
+// misma elección o quedan sin puesto («por confirmar»); el servidor no borra el único puesto de la elección vigente.
 import { api, puede } from '../api.js';
 import { url } from '../base.js';
 import { $, aviso, avisoError, confirmar, datosForm, dialogo, fecha, hayEscrito, html, montar, num } from '../ui.js';
@@ -348,7 +353,7 @@ export async function vistaAjustes(el, { q } = {}) {
         <section class="tarjeta c-6">
           <h2>Datos sensibles y compromiso</h2>
           <form id="f-otros" class="form" style="margin-top:12px">
-            ${casilla('sensibles_activos', aj.sensibles_activos, 'Recoger datos sensibles (etnia, discapacidad, víctima), solo con autorización explícita por categoría')}
+            ${casilla('sensibles_activos', aj.sensibles_activos, 'Recoger datos sensibles (etnia, discapacidad, víctima) en la ficha, sin pedir autorización por categoría')}
             ${numero('dias_reintento_dato', aj.dias_reintento_dato, 'Días antes de volver a pedir un dato que no dieron', 7, 730)}
             <label class="campo"><span>Versión del compromiso de confidencialidad</span><input name="compromiso_version" value="${aj.compromiso_version || ''}" maxlength="40" required></label>
             <label class="campo ancho"><span>Enlace para consultar el puesto (Registraduría; verifíquelo antes de usarlo)</span><input name="enlace_consulta_puesto" type="url" value="${aj.enlace_consulta_puesto || ''}" maxlength="300" placeholder="https://…"></label>
@@ -410,12 +415,14 @@ export async function vistaAjustes(el, { q } = {}) {
           <header style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2>Puestos de votación</h2>
             <label class="campo" style="min-width:220px"><span>Elección vigente</span><select id="eleccion">${(aj.elecciones || []).map((x) => html`<option value="${x}" ${x === aj.eleccion_vigente ? 'selected' : ''}>${x}</option>`)}</select></label></header>
           <p class="sec">Catálogo DIVIPOL de la elección vigente. Las votaciones de otra elección quedan «por confirmar» sin reescribirse. Para una elección nueva, cree sus puestos y luego cámbiela aquí.</p>
-          <div class="envoltura-tabla"><table class="tabla"><thead><tr><th>Código</th><th>Puesto</th><th>Zona</th><th class="num">Mesas</th><th class="num">Habilitados</th><th>Otros nombres</th><th>Estado</th><th></th></tr></thead>
-            <tbody>${puestos.map((p) => html`<tr style="cursor:default"><td>${p.codigo}</td><td><b>${p.nombre}</b>${p.coord_dudosa ? html` <span class="chip ambar">coordenada dudosa</span>` : ''}</td>
-              <td>${p.area || ''}</td><td class="num">${num(p.mesas)}</td><td class="num">${num(p.habilitados?.total)}</td>
+          <div class="envoltura-tabla"><table class="tabla" id="tabla-puestos"><thead><tr><th>Código</th><th>Puesto</th><th>Zona</th><th class="num">Mesas</th><th class="num">Habitantes</th><th class="num">Habilitados</th><th>Otros nombres</th><th>Estado</th><th></th></tr></thead>
+            <tbody>${puestos.map((p) => html`<tr style="cursor:default" data-fila-puesto="${p.id}"><td>${p.codigo}</td><td><b>${p.nombre}</b>${p.coord_dudosa ? html` <span class="chip ambar">coordenada dudosa</span>` : ''}</td>
+              <td>${p.area || ''}</td><td class="num">${num(p.mesas)}</td>
+              <td class="num" data-habitantes>${p.personas ? html`<a href="/personas?puesto_id=${p.id}" data-ruta>${num(p.personas)}</a>` : num(p.personas ?? 0)}</td>
+              <td class="num">${num(p.habilitados?.total)}</td>
               <td class="sec">${(p.alias || []).join(', ')}${(p.alias_ambiguos || []).length ? html`<div>Ambiguos: ${p.alias_ambiguos.join(', ')}</div>` : ''}</td>
               <td>${p.activo === false ? html`<span class="chip">Inactivo</span>` : html`<span class="chip verde">Activo</span>`}</td>
-              <td><button class="btn chico" data-puesto="${p.id}">Editar</button></td></tr>`)}</tbody></table></div>
+              <td><div class="fila-botones" style="flex-wrap:nowrap"><button class="btn chico" data-puesto="${p.id}">Editar</button><button class="btn chico peligro" data-borrar-puesto="${p.id}">Borrar</button></div></td></tr>`)}</tbody></table></div>
           <p style="margin-top:10px"><button class="btn chico" id="nuevo-puesto">Nuevo puesto</button></p>
         </section>
         <section class="tarjeta c-6">
@@ -465,7 +472,7 @@ export async function vistaAjustes(el, { q } = {}) {
           <h2>Protección de datos personales</h2>
           <div class="aviso-legal">Esta base contiene datos personales y algunos sensibles (afiliación política, condición de víctima, salud). La Ley 1581 de 2012 exige autorización previa,
             expresa e informada del titular, informar la finalidad, y atender consultas, correcciones y supresiones. La autorización de cada ficha, las solicitudes de titulares
-            en Calidad de datos y la opción «Suprimir datos» existen para eso. Los datos de bases oficiales (como las del SISBÉN) solo pueden usarse para la finalidad con la que se recogieron.</div>
+            en Calidad de datos y, en la ficha, «Eliminar → Suprimir por solicitud del titular (Ley 1581)» existen para eso. Los datos de bases oficiales (como las del SISBÉN) solo pueden usarse para la finalidad con la que se recogieron.</div>
         </section>
       </div>`);
     if (soloLectura) {  // el coordinador ve la política, los límites y el asistente, pero no los cambia
@@ -642,8 +649,8 @@ export async function vistaAjustes(el, { q } = {}) {
     p = p || { codigo: '', nombre: '', mesas: 1, alias: [], alias_ambiguos: [], area: 'rural', activo: true, habilitados: { mujeres: 0, hombres: 0 } };
     const { el: d, cerrar } = dialogo({ titulo: nuevo ? 'Nuevo puesto de votación' : `Puesto ${p.codigo}`,
       cuerpo: html`<form class="form" id="f-puesto">
-        ${nuevo ? html`<label class="campo"><span>Elección</span><input name="eleccion" value="${$('#eleccion', el)?.value || ''}" pattern="[0-9]{4}-[a-z0-9-]{3,40}" required></label>
-          <label class="campo"><span>Código (zona-puesto)</span><input name="codigo" pattern="[0-9]{2}-[0-9]{2}" placeholder="99-65" required></label>` : ''}
+        ${nuevo ? html`<label class="campo"><span>Elección</span><input name="eleccion" value="${$('#eleccion', el)?.value || ''}" pattern="[0-9]{4}-[a-z0-9-]{3,40}" required></label>` : ''}
+        <label class="campo"><span>Código (zona-puesto)</span><input name="codigo" value="${p.codigo}" pattern="[0-9]{2}-[0-9]{2}" placeholder="99-65" required></label>
         <label class="campo ancho"><span>Nombre</span><input name="nombre" value="${p.nombre}" minlength="3" maxlength="120" required></label>
         <label class="campo"><span>Mesas</span><input name="mesas" type="number" min="1" max="300" value="${p.mesas}" required></label>
         <label class="campo"><span>Zona</span><select name="area"><option value="cabecera" ${p.area === 'cabecera' ? 'selected' : ''}>Cabecera</option><option value="rural" ${p.area !== 'cabecera' ? 'selected' : ''}>Rural</option></select></label>
@@ -658,13 +665,60 @@ export async function vistaAjustes(el, { q } = {}) {
       if (!f.reportValidity()) return;
       const v = datosForm(f);
       const lineas = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
-      const cuerpo = { nombre: v.nombre, mesas: Number(v.mesas), area: v.area, alias: lineas(v.alias), alias_ambiguos: lineas(v.alias_ambiguos),
+      const cuerpo = { codigo: v.codigo, nombre: v.nombre, mesas: Number(v.mesas), area: v.area, alias: lineas(v.alias), alias_ambiguos: lineas(v.alias_ambiguos),
         activo: f.activo.checked, habilitados: { mujeres: Number(v.mujeres || 0), hombres: Number(v.hombres || 0) } };
       try {
-        if (nuevo) await api.post('/api/puestos', { ...cuerpo, eleccion: v.eleccion, codigo: v.codigo });
-        else await api.patch(`/api/puestos/${p.id}`, cuerpo);
-        cerrar(); aviso('Puesto guardado'); await pintar();
+        const r = nuevo ? await api.post('/api/puestos', { ...cuerpo, eleccion: v.eleccion }) : await api.patch(`/api/puestos/${p.id}`, cuerpo);
+        cerrar();
+        // Menos mesas no cambia ninguna ficha: se dice cuántas quedaron con una mesa mayor
+        const fuera = r?.mesas_fuera_de_rango || 0;
+        if (fuera) aviso(`Puesto guardado. ${num(fuera)} ${fuera === 1 ? 'habitante tiene' : 'habitantes tienen'} una mesa mayor que ${r.mesas}.`, 'ok', 9000);
+        else aviso('Puesto guardado');
+        await pintar();
       } catch (err) { avisoError(err); }
+    };
+  }
+
+  /** «Borrar» un puesto, en un solo diálogo (DELETE /api/puestos/{id}). Si tiene habitantes se elige si pasan a otro
+   * puesto de la misma elección o quedan sin puesto (su nombre queda escrito, «por confirmar»). Sin habitantes solo
+   * pregunta; si alguien tomó el puesto mientras tanto, el servidor responde 409 y el diálogo vuelve con las opciones. */
+  function borrarPuesto(p, lista, n = p.personas || 0) {
+    const otros = lista.filter((x) => x.id !== p.id && x.eleccion === p.eleccion && !x.borrando);
+    let enCurso = false;
+    const { el: d, cerrar } = dialogo({ titulo: `Borrar puesto ${p.codigo}`,
+      cuerpo: n ? html`<form class="form" id="f-borrar-puesto">
+          <p class="ancho" style="margin:0"><b>${num(n)}</b> ${n === 1 ? 'habitante tiene' : 'habitantes tienen'} el puesto «${p.nombre}».</p>
+          <label class="casilla ancho"><input type="radio" name="destino" value="otro" ${otros.length ? 'checked' : 'disabled'}> Pasarlos a otro puesto</label>
+          <label class="campo ancho" data-otro ${otros.length ? '' : 'hidden'}><span>Puesto</span><select name="reasignar_a">${otros.map((x) => html`<option value="${x.id}">${x.codigo} · ${x.nombre}${x.activo === false ? ' (inactivo)' : ''}</option>`)}</select></label>
+          <label class="casilla ancho"><input type="radio" name="destino" value="soltar" ${otros.length ? '' : 'checked'}> Dejarlos sin puesto (por confirmar)</label>
+        </form>`
+        : html`<p>¿Borrar el puesto «${p.nombre}»?</p>`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="borrar-puesto-si">Borrar puesto</button>`,
+      ocupado: () => enCurso });
+    const f = $('#f-borrar-puesto', d);
+    f?.addEventListener('change', () => { $('[data-otro]', f).hidden = f.destino.value !== 'otro'; });
+    const boton = $('#borrar-puesto-si', d);
+    boton.onclick = async () => {
+      const pasar = !!f && f.destino.value === 'otro';
+      const q = !n ? '' : pasar ? `?reasignar_a=${Number(f.reasignar_a.value)}` : '?soltar=1';
+      const destino = pasar ? otros.find((x) => String(x.id) === f.reasignar_a.value) : null;
+      enCurso = true;
+      boton.disabled = true;
+      try {
+        const r = await api.del(`/api/puestos/${p.id}${q}`);
+        enCurso = false;
+        cerrar();
+        const fuera = r?.mesas_fuera_de_rango || 0;
+        aviso(!n ? 'Puesto borrado'
+          : destino ? `Puesto borrado. Sus habitantes pasaron a ${destino.nombre}${fuera ? ` (${num(fuera)} con la mesa por confirmar)` : ''}.`
+            : 'Puesto borrado. Sus habitantes quedaron sin puesto (por confirmar).', 'ok', 7000);
+        await pintar();
+      } catch (err) {
+        enCurso = false;
+        if (!n && err?.codigo === 'puesto_con_personas') { cerrar(); borrarPuesto(p, lista, err.detalle.personas || 1); return; }
+        boton.disabled = false;
+        avisoError(err);
+      }
     };
   }
 
@@ -760,10 +814,15 @@ export async function vistaAjustes(el, { q } = {}) {
     if (e.target.closest('#voz-reconectar')) { const f = $('#f-mnemo', el); if (f) await conectarMnemo(f); return; }
     const c = e.target.closest('[data-campo]');
     if (c) { await api.patch(`/api/campos/${c.dataset.campo}`, { activo: c.dataset.activo === '1' }); pintar(); return; }
-    const p = e.target.closest('[data-puesto]');
+    const p = e.target.closest('[data-puesto], [data-borrar-puesto]');
     if (p) {
-      const lista = await api.get('/api/puestos', { eleccion: $('#eleccion', el)?.value, todos: 1 });
-      editarPuesto(lista.find((x) => String(x.id) === p.dataset.puesto));
+      try {
+        const lista = await api.get('/api/puestos', { eleccion: $('#eleccion', el)?.value, todos: 1 });
+        const id = p.dataset.puesto || p.dataset.borrarPuesto;
+        const puesto = lista.find((x) => String(x.id) === id);
+        if (!puesto) { aviso('Ese puesto ya no existe', 'error'); await pintar(); return; }
+        if (p.dataset.puesto) editarPuesto(puesto); else borrarPuesto(puesto, lista);
+      } catch (err) { avisoError(err); }
       return;
     }
     if (e.target.closest('#nuevo-puesto')) { editarPuesto(null); return; }

@@ -283,6 +283,9 @@ class PersonaIn(BaseModel):
     puesto_texto: str | None = Field(None, max_length=160)
     puesto_votacion: str | None = Field(None, max_length=160)  # el de siempre (A): se reconoce contra el catálogo
     mesa: str | int | None = Field(None)
+    # A y K al escribir la mesa a mano en un formulario: de 1 a 999 aunque el puesto tenga menos. Sin esta marca (el
+    # asistente, las planillas por foto) rige el tope del puesto y una mesa mayor queda «por confirmar»
+    mesa_libre: bool | None = None
     donde: Literal["yondo", "otro_municipio", "no_inscrito"] | None = None
     municipio: str | None = Field(None, max_length=80)
     votacion_verificada: bool | None = None
@@ -303,6 +306,12 @@ class PersonaIn(BaseModel):
     etiquetas_base: list[int] | None = Field(None, max_length=200)
     extra: dict[str, Any] | None = None
     base: dict[str, Any] | None = None
+    # A y K: usar la cédula de alguien que pidió la supresión; la misma petición registra que el titular volvió a
+    # autorizar (`consentimiento: "si"`), como en el alta
+    forzar_suprimida: bool | None = None
+    # A y K: tomar la cédula que otra ficha tiene como anterior porque es otra persona (sin esto, 409
+    # `cedula_anterior_de_otra`: pueden ser la misma y unirse). El asistente nunca lo manda
+    tomar_anterior: bool | None = None
 
     @field_validator("fecha_nacimiento", "consentimiento_fecha")
     @classmethod
@@ -391,17 +400,30 @@ def numeros(texto: Any) -> list[str]:
 
 # ───────────────────────────── Cédula ─────────────────────────────
 
-def cedula_ocupada(db: Database, c: str | None, pid: int | None = None) -> None:
-    """409 `cedula_ocupada` si la cédula es de otra ficha activa (también como cédula anterior)."""
-    if not c:
-        return
-    otro = db.personas.find_one({"$or": [{"cedula": c}, {"cedulas_anteriores": c}], **bd.ACTIVA, "_id": {"$ne": pid}},
+def _cedula_de_otra(db: Database, filtro: dict, pid: int | None, codigo: str, mensaje: str) -> None:
+    """409 `codigo` con el id, el nombre y el lugar de otra ficha activa que cumpla `filtro`, si la hay."""
+    otro = db.personas.find_one({**filtro, **bd.ACTIVA, "_id": {"$ne": pid}},
                                 {"nombre": 1, "lugar_id": 1, "lugar_texto": 1})
     if otro:
         lg = db.lugares.find_one({"_id": otro.get("lugar_id")}, {"nombre": 1}) if otro.get("lugar_id") else None
-        raise HTTPException(409, {"mensaje": f"La cédula ya pertenece a {otro['nombre']}", "codigo": "cedula_ocupada",
+        raise HTTPException(409, {"mensaje": f"{mensaje} {otro['nombre']}", "codigo": codigo,
                                   "id": otro["_id"], "nombre": otro["nombre"],
                                   "lugar": (lg or {}).get("nombre") or otro.get("lugar_texto")})
+
+
+def cedula_ocupada(db: Database, c: str | None, pid: int | None = None, anteriores: bool = True) -> None:
+    """409 `cedula_ocupada` si la cédula es de otra ficha activa (también como cédula anterior, salvo
+    `anteriores=False`: A y K al editar, que reciben `cedula_anterior_de_otra`)."""
+    if c:
+        o = [{"cedula": c}, {"cedulas_anteriores": c}] if anteriores else [{"cedula": c}]
+        _cedula_de_otra(db, {"$or": o}, pid, "cedula_ocupada", "La cédula ya pertenece a")
+
+
+def cedula_anterior_de_otra(db: Database, c: str | None, pid: int) -> None:
+    """409 `cedula_anterior_de_otra` si otra ficha activa tiene la cédula como anterior: A y K eligen unir las dos
+    fichas o, si es otra persona, tomarla (`tomar_anterior`)."""
+    if c:
+        _cedula_de_otra(db, {"cedulas_anteriores": c}, pid, "cedula_anterior_de_otra", "Esa cédula es una anterior de")
 
 
 def es_suprimida(db: Database, cedula: str | None = None, nombre: str | None = None, telefonos: list[str] = ()) -> bool:
@@ -416,6 +438,34 @@ def es_suprimida(db: Database, cedula: str | None = None, nombre: str | None = N
 
 SUPRIMIDA = {"mensaje": "Esta persona pidió que se suprimieran sus datos: no se puede registrar de nuevo",
              "codigo": "suprimida"}
+# El motivo que queda en la auditoría cuando A o K cambian o borran una cédula sin escribir uno
+MOTIVO_ADMIN = "Corrección del administrador"
+
+
+def etapa_sin_anterior(cedula: str) -> dict:
+    """Saca una cédula de `cedulas_anteriores` (conserva el orden de las demás) y la desliga de los registros de
+    `origen` (su `cedula` y su `clave`, que en una fila con cédula es la cédula): la supresión de la ficha ya no la
+    cuenta como suya (`bd.cedulas_de`) y una importación ya no lleva esa fila a esta ficha (`por_llave`)."""
+    c = _lit(cedula)
+    sin = {k: {"$cond": [{"$eq": [f"$$o.{k}", c]}, None, f"$$o.{k}"]} for k in ("cedula", "clave")}
+    return {"$set": {
+        "cedulas_anteriores": {"$filter": {"input": {"$ifNull": ["$cedulas_anteriores", []]}, "as": "x",
+                                           "cond": {"$ne": ["$$x", c]}}},
+        "origen": {"$cond": [{"$isArray": "$origen"}, {"$map": {"input": "$origen", "as": "o",
+                                                                "in": {"$mergeObjects": ["$$o", sin]}}}, "$$REMOVE"]}}}
+
+
+def liberar_cedula_anterior(db: Database, quien: Quien, cedula: str, pid: int) -> list[int]:
+    """A y K le pusieron a la ficha `pid` una cédula que otras fichas activas tenían como anterior y eligieron tomarla
+    (`tomar_anterior`: es otra persona): deja de ser anterior en esas fichas, cada una con su auditoría (enmascarada).
+    Devuelve sus ids."""
+    ids = [o["_id"] for o in db.personas.find({"cedulas_anteriores": cedula, **bd.ACTIVA, "_id": {"$ne": pid}},
+                                              {"_id": 1})]
+    for o in ids:
+        db.personas.update_one({"_id": o, **bd.ACTIVA}, [etapa_sin_anterior(cedula), etapa_actualizado(quien)])
+        bd.auditar(db, quien, "quitar_cedula_anterior", "persona", o,
+                   {"cedula": acceso.enmascarar_cedula(cedula), "paso_a": pid}, campos=["cedula"])
+    return ids
 
 
 # ───────────────────────────── Expresiones de escritura ─────────────────────────────
@@ -558,19 +608,27 @@ def _puestos(db: Database) -> list[dict]:
         list(db.puestos.find({"activo": {"$ne": False}}))
 
 
+MESA_MAX_ADMIN = 999  # la mesa más alta que guardan A y K a mano (`mesa_libre`); si no, hasta las mesas del puesto
+
+
 def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "panel", completar: bool = False) -> dict:
-    """Las claves de `votacion` que cambian (1.4), validadas contra el catálogo. {} si no hay nada de votación."""
+    """Las claves de `votacion` que cambian (1.4), validadas contra el catálogo. {} si no hay nada de votación. Una
+    mesa fuera de las del puesto queda «por confirmar» (sin número), salvo la que A y K escriben a mano
+    (`mesa_libre`): de 1 a 999 se guarda. Con un puesto de otra elección (el elegido o, si no se cambia el puesto, el
+    que ya tiene la ficha) la votación conserva esa elección y queda «por confirmar»."""
     if not any(k in datos for k in VOTACION_ENTRADA):
         return {}
     v: dict = {}
     puesto = None
+    cambia_puesto = any(k in datos for k in ("puesto_id", "puesto_texto", "puesto_votacion"))
     texto = datos.get("puesto_texto") if "puesto_texto" in datos else datos.get("puesto_votacion")
     if datos.get("puesto_id") is not None:
-        puesto = db.puestos.find_one({"_id": datos["puesto_id"]})
+        # Un puesto que se está borrando (`borrando`, app/api/ajustes.py) ya no se elige
+        puesto = db.puestos.find_one({"_id": datos["puesto_id"], "borrando": {"$ne": True}})
         if puesto is None:
             raise HTTPException(422, "El puesto no existe")
         v.update(puesto_id=puesto["_id"], puesto_nombre=puesto.get("nombre"), puesto_texto=None)
-    elif "puesto_id" in datos or "puesto_texto" in datos or "puesto_votacion" in datos:
+    elif cambia_puesto:
         if _vacio(texto):
             v.update(puesto_id=None, puesto_nombre=None, puesto_texto=None)
         else:
@@ -583,18 +641,21 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
                 v.update(puesto_id=None, puesto_nombre=None, puesto_texto=texto)
                 if ambiguo:
                     v["estado"] = "por_confirmar"
+    # El puesto que ya tiene la ficha: da el tope de la mesa (si no se eligió otro) y la elección (si no se cambia)
+    guardado = None
+    if puesto is None and datos.get("_pid") and ("mesa" in datos or not cambia_puesto):
+        actual = (db.personas.find_one({"_id": datos["_pid"]}, {"votacion.puesto_id": 1}) or {}).get("votacion")
+        if isinstance(actual, dict) and actual.get("puesto_id") is not None:
+            guardado = db.puestos.find_one({"_id": actual["puesto_id"]})
     if "mesa" in datos:
         bruto = datos["mesa"]
         if _vacio(bruto):
             v.update(mesa=None, mesa_texto=None)
         else:
             n = modelo.normalizar_mesa(bruto)
-            if puesto is None:
-                actual = (db.personas.find_one({"_id": datos.get("_pid")}, {"votacion.puesto_id": 1}) or {}).get("votacion") \
-                    if datos.get("_pid") else None
-                if isinstance(actual, dict) and actual.get("puesto_id") is not None:
-                    puesto = db.puestos.find_one({"_id": actual["puesto_id"]})
-            tope = (puesto or {}).get("mesas") or modelo.MESAS_SIN_CATALOGO
+            tope = (puesto or guardado or {}).get("mesas") or modelo.MESAS_SIN_CATALOGO
+            if datos.get("mesa_libre") and getattr(quien, "administra", False):
+                tope = MESA_MAX_ADMIN  # A y K, a mano: la mesa que digan, aunque el catálogo tenga menos
             texto_mesa = str(bruto).strip() if isinstance(bruto, str) and not bruto.strip().isdigit() else None
             if n is None or not 1 <= n <= tope:
                 v.update(mesa=None, mesa_texto=str(bruto).strip(), estado="por_confirmar")
@@ -608,6 +669,12 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
         v["municipio"] = str(datos["municipio"]).strip() or None
     if not v and "votacion_verificada" not in datos:
         return {}
+    eleccion = modelo.leer_ajustes(db).get("eleccion_vigente")
+    efectivo = puesto if cambia_puesto else guardado
+    if efectivo is not None and efectivo.get("eleccion") != eleccion and datos.get("donde") in (None, "yondo"):
+        # Un puesto de otra elección (fuera del catálogo vigente) no pasa a la vigente: conserva la suya, por confirmar
+        eleccion = efectivo.get("eleccion")
+        v["estado"] = "por_confirmar"
     if "estado" not in v:
         if datos.get("votacion_verificada") is True:
             v["estado"] = "verificado"
@@ -617,8 +684,7 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
         v["fuente"] = "titular"
     else:
         v["fuente"] = fuente
-    v.update(eleccion=modelo.leer_ajustes(db).get("eleccion_vigente"), registrado_por=quien.uid,
-             registrado_en=bd.ahora())
+    v.update(eleccion=eleccion, registrado_por=quien.uid, registrado_en=bd.ahora())
     if "donde" not in v and (v.get("puesto_id") is not None or v.get("puesto_texto")):
         v["donde"] = "yondo"
     return v
@@ -991,23 +1057,39 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             if actual and p_rol:
                 raise _prohibido("Su rol no puede cambiar una cédula existente; pida la corrección al administrador",
                                  campo="cedula")
-            if actual and not (body.motivo_cambio_cedula or "").strip():
+            motivo = (body.motivo_cambio_cedula or "").strip()
+            if actual and not motivo and not adm:
                 raise HTTPException(422, "Escriba el motivo del cambio de cédula")
-            cedula_ocupada(db, nueva, pid)
-            if nueva and es_suprimida(db, nueva):  # también A: solo el alta sigue, con forzar_suprimida
-                raise HTTPException(409, dict(SUPRIMIDA))
+            # La cédula actual de otra ficha activa: 409 para todos (son personas distintas o hay que unirlas). Una que
+            # otra ficha solo tiene como anterior: A y K eligen unirlas (409 `cedula_anterior_de_otra`) o, si es otra
+            # persona, tomarla (`tomar_anterior`: deja de ser anterior allá, `liberar_cedula_anterior`)
+            cedula_ocupada(db, nueva, pid, anteriores=not adm)
+            if adm and not body.tomar_anterior:
+                cedula_anterior_de_otra(db, nueva, pid)
+            if nueva and es_suprimida(db, nueva):
+                # Quien pidió la supresión no vuelve a entrar, salvo que A o K lo fuercen y esta misma petición registre
+                # que el titular volvió a autorizar (un «sí» de antes de la supresión no vale), como en el alta
+                if not (adm and body.forzar_suprimida):
+                    raise HTTPException(409, dict(SUPRIMIDA))
+                if datos.get("consentimiento") != "si":
+                    raise HTTPException(422, "Registre la nueva autorización del titular («Sí autoriza»)")
+                diff["suprimida_forzada"] = True
             sets["cedula"] = _lit(nueva)
             sets["cedula_origen"] = _lit("panel" if nueva else None)
+            # La de antes pasa a anteriores; la nueva, si era una anterior de esta misma ficha, deja de serlo (también
+            # cuando la ficha no tenía cédula)
+            sets["cedulas_anteriores"] = {"$setDifference": [
+                {"$setUnion": [{"$ifNull": ["$cedulas_anteriores", []]}, [actual] if actual else []]},
+                _lit([nueva] if nueva else [])]}
             if actual:
                 candidatos.append(_alterno_viejo("cedula", nueva, ts, quien.uid))
-                sets["cedulas_anteriores"] = {"$setUnion": [{"$ifNull": ["$cedulas_anteriores", []]}, [actual]]}
                 condiciones.append({"cedula": actual})
             else:
                 condiciones.append({"cedula": {"$in": [None, ""]}})
             procedencia["cedula"] = {"fuente": "panel", "ts": ts, "uid": quien.uid}
             diff["cedula"] = _detalle("cedula", actual, nueva, sens_et)
-            if body.motivo_cambio_cedula:
-                diff["motivo_cambio_cedula"] = body.motivo_cambio_cedula.strip()
+            if motivo or actual:
+                diff["motivo_cambio_cedula"] = motivo or MOTIVO_ADMIN
             despues["cedula"] = nueva
             if nueva and "tipo_documento" not in datos and not antes.get("tipo_documento"):
                 datos["tipo_documento"] = "CC"
@@ -1066,7 +1148,7 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                    or (k != "mesa" and (v_act.get("puesto_id") is not None or v_act.get("puesto_texto")
                                         or antes.get("puesto_votacion"))) for k in vacios):
                 raise HTTPException(422, "Pida la corrección al administrador: su rol no puede vaciar un dato")
-        v = cambios_votacion(db, {**dv, "_pid": pid}, quien, completar=completar)
+        v = cambios_votacion(db, {**dv, "_pid": pid, "mesa_libre": datos.get("mesa_libre")}, quien, completar=completar)
         etapas_v, cand_v = etapas_votacion(v, quien, completar)
         candidatos += cand_v
         if v:
@@ -1103,9 +1185,9 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                 sets["etiquetas"] = _lit(nuevas)
                 diff["etiquetas"] = _detalle("etiquetas", actuales, nuevas, sens_et)
         despues["etiquetas"] = nuevas
-    # Campos propios: campo por campo
+    # Campos propios: campo por campo. A y K también corrigen o vacían los de un campo que ya no está activo
     if body.extra is not None:
-        activos = {c["clave"]: c for c in db.campos.find({"activo": True}, {"clave": 1, "sensible": 1})}
+        activos = {c["clave"]: c for c in db.campos.find({} if adm else {"activo": True}, {"clave": 1, "sensible": 1})}
         poner_x, quitar_x = {}, []
         actual_x = antes.get("extra") or {}
         for k, v in body.extra.items():
@@ -1132,17 +1214,34 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                                        for k in [*poner_x, *quitar_x]},
                              "despues": {k: ("(oculto)" if activos[k].get("sensible") else poner_x.get(k))
                                          for k in [*poner_x, *quitar_x]}}
-    # Datos sensibles: solo con la categoría autorizada y los sensibles activos (1.3)
+    # Datos sensibles (1.3): con los sensibles activos, quien edita la ficha registra cualquier categoría, sin una
+    # autorización por categoría (todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo
+    # aceptan antes de registrarse). Mientras la ficha diga «no» (o «revocada») no recibe datos sensibles: su «no» los
+    # borró; si A corrige la autorización a «pendiente», cuenta como las demás, igual que en el resto del sistema. A
+    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol: se mira la ficha como queda. Los que ya
+    # tenía no se borran solos (una TI o una edad mal escrita no debe borrar nada): la ficha avisa y A o K deciden. Borrar un valor (null) es de A y K, que
+    # lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo. P no vacía un dato,
+    # como en los demás campos
     if body.sensibles is not None:
-        if not modelo.leer_ajustes(db).get("sensibles_activos"):
+        solo_borrar = adm and all(_vacio(v) for v in body.sensibles.values())
+        # El nacimiento recalculado: si la petición vacía la edad y la fecha, el nac_aprox guardado ya no cuenta
+        menor = modelo.es_menor({**despues, **modelo.calcular_nac(despues)})
+        if not modelo.leer_ajustes(db).get("sensibles_activos") and not solo_borrar:
             raise HTTPException(422, "Los datos sensibles están desactivados")
-        autorizados = set(antes.get("sensibles_autorizados") or [])
+        actual_s = antes.get("sensibles") or {}
         poner_s, quitar_s = {}, []
         for c, v in body.sensibles.items():
             if c not in modelo.SENSIBLES:
                 raise HTTPException(422, "Categoría sensible desconocida")
-            if c not in autorizados:
-                raise HTTPException(422, f"El titular no autorizó «{modelo.SENSIBLES[c]['etiqueta']}»")
+            if _vacio(v) and not adm:
+                if not _vacio(actual_s.get(c)):
+                    raise HTTPException(422, "Pida la corrección al administrador: su rol no puede vaciar un dato")
+                continue
+            if not _vacio(v) and antes.get("consentimiento") == "no":
+                raise HTTPException(422, "Esta persona no autorizó el tratamiento de sus datos: sus datos sensibles "
+                                         "no se registran")
+            if not _vacio(v) and menor:
+                raise HTTPException(422, "Los datos sensibles de un menor de edad no se registran")
             if _vacio(v):
                 quitar_s.append(c)
             elif v not in modelo.SENSIBLES[c]["valores"]:
@@ -1161,7 +1260,8 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     if "consentimiento" in datos and datos["consentimiento"] is not None:
         estado = datos["consentimiento"]
         detalles = any(datos.get(k) for k in ("consentimiento_medio", "consentimiento_canales", "evidencia"))
-        if estado != (antes.get("consentimiento") or "pendiente") or detalles:
+        # La cédula de quien pidió la supresión: el «sí» es un evento nuevo aunque la ficha ya estuviera en «sí»
+        if estado != (antes.get("consentimiento") or "pendiente") or detalles or diff.get("suprimida_forzada"):
             evento = validar_autorizacion(db, AutorizacionIn(
                 estado=estado, medio=datos.get("consentimiento_medio"), canales=datos.get("consentimiento_canales") or [],
                 evidencia=datos.get("evidencia"), mayor_declarado=bool(datos.get("mayor_declarado")),
@@ -1203,11 +1303,13 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     if "direccion" in diff or "lugar_id" in diff:
         georreferenciar_y_punto(db, [pid])
     if "cedula" in diff:
+        if adm and body.tomar_anterior and despues.get("cedula"):
+            liberar_cedula_anterior(db, quien, despues["cedula"], pid)
         bd.cerrar_coincidencias_imposibles(db, [pid])
     if hubo:
         bd.recalcular_completitud(db, [pid])
     if diff:
-        campos = sorted({CANONICO.get(k, k) for k in diff if k != "motivo_cambio_cedula"})
+        campos = sorted({CANONICO.get(k, k) for k in diff if k not in ("motivo_cambio_cedula", "suprimida_forzada")})
         bd.auditar(db, quien, "editar", "persona", pid, diff, campos=campos, completados=claves_avance)
     return ficha_respuesta(db, quien, pid, avisos_op)
 
@@ -1410,7 +1512,8 @@ def crear(body: NuevaPersona, request: Request, db: Database = Depends(obtener_d
     if doc.get("edad") is not None:
         doc["edad_ref"] = hoy.isoformat()
     doc.update(modelo.calcular_nac(doc, hoy))
-    v = cambios_votacion(db, {k: datos[k] for k in VOTACION_ENTRADA if k in datos}, quien)
+    v = cambios_votacion(db, {**{k: datos[k] for k in VOTACION_ENTRADA if k in datos},
+                              "mesa_libre": datos.get("mesa_libre")}, quien)
     if v:
         doc["votacion"] = v
         doc.update(modelo.derivar_votacion(v))
@@ -1508,6 +1611,28 @@ def parecidas(pid: int, estricta: int = 0, db: Database = Depends(obtener_db),
     if estricta and p.get("consentimiento") == "no":  # el asistente: de quien no autorizó, solo su nombre
         nums, cedula = [], None
     return filas_parecidas(db, quien, _parecidas(db, p["nombre"], nums, cedula, pid, estricta=bool(estricta)), cedula)
+
+
+# ───────────────────────────── Cédulas anteriores (A y K) ─────────────────────────────
+
+class CedulaAnteriorIn(BaseModel):
+    cedula: str = Field(..., min_length=1, max_length=20)
+
+
+@r.post("/personas/{pid}/cedulas-anteriores/quitar")
+def quitar_cedula_anterior(pid: int, body: CedulaAnteriorIn, db: Database = Depends(obtener_db),
+                           quien: Quien = Depends(requiere("admin"))):
+    """A y K quitan una cédula anterior que no es de esta persona (una digitación errada): deja de ocupar el número y
+    una importación ya no la busca por ella. La cédula va en el cuerpo, no en la ruta: la ruta queda en los registros
+    del borde de Railway. Queda en la auditoría, enmascarada."""
+    p = proyeccion.persona_activa(db, pid, {"cedulas_anteriores": 1})
+    cedula = body.cedula.strip()
+    if cedula not in (p.get("cedulas_anteriores") or []):
+        raise HTTPException(404, "Esa cédula no está entre las anteriores de la ficha")
+    escribir(db, pid, [etapa_sin_anterior(cedula), etapa_actualizado(quien)])
+    bd.auditar(db, quien, "quitar_cedula_anterior", "persona", pid, {"cedula": acceso.enmascarar_cedula(cedula)},
+               campos=["cedula"])
+    return ficha_respuesta(db, quien, pid)
 
 
 # ───────────────────────────── Teléfonos ─────────────────────────────
@@ -1611,6 +1736,58 @@ def retirar_telefono(pid: int, numero: str, db: Database = Depends(obtener_db),
                                                             "estado_en": bd.ahora()}), etapa_actualizado(quien)])
     bd.recalcular_completitud(db, [pid])
     bd.auditar(db, quien, "telefono_retirar", "persona", pid, {"numero": acceso.enmascarar_telefono(numero)},
+               campos=["telefono"])
+    return ficha_respuesta(db, quien, pid)
+
+
+class CorreccionTelefonoIn(BaseModel):
+    anterior: str = Field(..., min_length=7, max_length=40)  # el mal escrito, tal como está en la ficha
+    numero: str = Field(..., min_length=7, max_length=40)
+
+
+def expr_corregir_telefono(viejo: str, nuevo: str, quien: Quien) -> list[dict]:
+    """Pipeline de «Corregir número»: el número nuevo toma el lugar del viejo con su WhatsApp, su nota, su «no
+    contactar» y su estado (si no era usable, vuelve a «sin verificar»: lo malo era la digitación). El viejo queda al
+    final, «retirado», con sus fuentes: así una importación que lo traiga no lo reactiva. Deriva telefono y telefono2."""
+    ts, hoy = bd.ahora(), modelo.hoy_local().isoformat()
+    es_viejo = {"$eq": ["$$t.numero", _lit(viejo)]}
+    usable = {"$in": [{"$ifNull": ["$$t.estado", "sin_verificar"]}, sorted(modelo.USABLES)]}
+    corregido = {"$mergeObjects": ["$$t", _lit({
+        "numero": nuevo, "tipo": modelo.tipo_telefono(nuevo), "fuentes": ["panel"], "primera_vez": hoy,
+        "ultima_vez": hoy, "agregado_por": quien.uid, "estado_por": quien.uid, "estado_en": ts}),
+        {"estado": {"$cond": [usable, {"$ifNull": ["$$t.estado", "sin_verificar"]}, "sin_verificar"]}}]}
+    retirado = {"$mergeObjects": ["$$t", _lit({"estado": "retirado", "estado_por": quien.uid, "estado_en": ts})]}
+    return [{"$set": {"telefonos": {"$let": {"vars": {"a": modelo.TELS_ACTUALES}, "in": {"$concatArrays": [
+        {"$map": {"input": "$$a", "as": "t", "in": {"$cond": [es_viejo, corregido, "$$t"]}}},
+        {"$map": {"input": {"$filter": {"input": "$$a", "as": "t", "cond": es_viejo}}, "as": "t", "in": retirado}}]}}}}},
+        modelo.ETAPA_DERIVAR_TELEFONOS]
+
+
+@r.post("/personas/{pid}/telefonos/corregir")
+def corregir_telefono(pid: int, body: CorreccionTelefonoIn, db: Database = Depends(obtener_db),
+                      quien: Quien = Depends(requiere("admin"))):
+    """A y K corrigen los dígitos de un número mal escrito (`expr_corregir_telefono`). El formato se valida como
+    siempre; un número que ya está en la ficha se maneja desde su menú (409). Los dos números van en el cuerpo, no en
+    la ruta: la ruta queda en los registros del borde de Railway."""
+    numero = body.anterior.strip()
+    p = proyeccion.persona_activa(db, pid)
+    if not _tiene_numero(p, numero):
+        raise HTTPException(404, "Ese número no está en la ficha")
+    nums = numeros(body.numero)
+    if len(nums) != 1:
+        raise HTTPException(422, "Escriba un solo número")
+    nuevo = nums[0]
+    if nuevo == numero:
+        return ficha_respuesta(db, quien, pid)
+    ya_esta = HTTPException(409, "Ese número ya está en la ficha: use su menú")
+    if _tiene_numero(p, nuevo):
+        raise ya_esta
+    etapas = [*expr_corregir_telefono(numero, nuevo, quien), etapa_sin_telefono(), etapa_actualizado(quien)]
+    if not escribir(db, pid, etapas, [{"telefonos.numero": {"$ne": nuevo}}]):
+        raise ya_esta
+    bd.recalcular_completitud(db, [pid])
+    bd.auditar(db, quien, "telefono_corregir", "persona", pid,
+               {"antes": acceso.enmascarar_telefono(numero), "despues": acceso.enmascarar_telefono(nuevo)},
                campos=["telefono"])
     return ficha_respuesta(db, quien, pid)
 
@@ -1828,14 +2005,14 @@ def fusionar(pid: int, body: FusionIn, db: Database = Depends(obtener_db), quien
 
 
 @r.delete("/personas/{pid}")
-def suprimir(pid: int, db: Database = Depends(obtener_db), quien: Quien = Depends(requiere("admin"))):
-    """Supresión a pedido del titular (Ley 1581): borra los datos personales de la ficha y de las unidas con ella,
-    quita sus datos de la auditoría y deja una huella cifrada para que una importación no la vuelva a crear."""
+def suprimir(pid: int, bloquear: bool = True, db: Database = Depends(obtener_db),
+             quien: Quien = Depends(requiere("admin"))):
+    """Eliminar a un habitante (A y K): borra los datos personales de la ficha y de las unidas con ella, lo ligado
+    (acercamientos y autorizaciones anónimos, idempotencia, conversaciones, filas de planillas) y sus datos de la
+    auditoría (`bd.suprimir`). Por defecto es la supresión a pedido del titular (Ley 1581): deja una huella cifrada
+    para que nadie la vuelva a registrar ni una importación la vuelva a crear. Con `bloquear=0` (un registro errado o
+    de prueba) no deja huella y de las planillas solo suelta su fila: se puede volver a registrar o cargar."""
     if not db.personas.find_one({"_id": pid}, {"_id": 1}):
         raise HTTPException(404, "No existe")
-    ids = bd.suprimir(db, pid, quien, quien.ip) or [pid]
-    # Los acercamientos quedan anónimos (los indicadores no cambian) y se borra la idempotencia de esas fichas
-    db.acercamientos.update_many({"persona_id": {"$in": ids}}, {"$set": {"nota": None, "telefono": None,
-                                                                          "suprimido": True}})
-    db.idempotencia.delete_many({"persona_id": {"$in": ids}})
+    bd.suprimir(db, pid, quien, quien.ip, bloquear=bloquear)
     return {"ok": True}

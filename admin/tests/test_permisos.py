@@ -65,6 +65,7 @@ NUEVAS = [
     ("POST", "/api/usuarios/{}/clave", {"usuarios.gestionar"}, "G2"),
     ("DELETE", "/api/usuarios/{}/sesiones", {"usuarios.gestionar"}, "G2"),
     ("DELETE", "/api/usuarios/{}/bloqueo", {"usuarios.gestionar"}, "G2"),
+    ("DELETE", "/api/usuarios/{}", {"usuarios.eliminar"}, "G2"),  # eliminar un usuario: solo A (ni K)
     ("GET", "/api/usuarios/indicadores", {"usuarios.gestionar"}, "G2"),
     ("GET", "/api/usuarios/{}/indicadores", {"usuarios.gestionar"}, "G2"),
     ("GET", "/api/usuarios/avance", {"usuarios.gestionar"}, "G2"),
@@ -94,6 +95,8 @@ NUEVAS = [
     ("GET", "/api/solicitudes", A, "G1"), ("PATCH", "/api/solicitudes/{}", A, "G1"),
     ("POST", "/api/solicitudes", {"solicitudes.crear"}, "G1"),
     ("GET", "/api/puestos", {"puestos.ver"}, "G1"), ("POST", "/api/puestos", A, "G1"), ("PATCH", "/api/puestos/{}", A, "G1"),
+    # Borrar un puesto (pasa sus habitantes a otro o los deja sin puesto): como crearlo y editarlo, A y K
+    ("DELETE", "/api/puestos/{}", A, "G1"),
     ("GET", "/api/ajustes", A, "G1"), ("PUT", "/api/ajustes", A, "G1"),
     ("GET", "/api/plantillas/planilla.xlsx", {"plantillas"}, "G1"),
     ("GET", "/api/areas", A, "G5"), ("POST", "/api/areas", A, "G5"), ("GET", "/api/areas/{}", A, "G5"),
@@ -113,6 +116,10 @@ NUEVAS = [
     ("POST", "/api/personas/{}/lideres", {"lideres.asignar"}, "lideres"),
     ("GET", "/api/lideres/candidatos", {"lideres.asignar"}, "lideres"),
     ("DELETE", "/api/personas/{}/lideres/{}", A, "lideres"), ("GET", "/api/lideres", A, "lideres"),
+    # Edición sin restricciones de A y K (tests/test_edicion_admin.py): quitar una cédula anterior y corregir los
+    # dígitos de un número
+    ("POST", "/api/personas/{}/cedulas-anteriores/quitar", A, "edicion"),
+    ("POST", "/api/personas/{}/telefonos/corregir", A, "edicion"),
 ]
 TABLA = ACTUALES + NUEVAS
 # Rutas que ya existían antes de la ampliación: las de otros grupos se comparan cuando su grupo llega

@@ -213,34 +213,45 @@ export function valorPuesto(v) {
   return v.puesto_texto ? 'otro' : '';
 }
 
-/** Opciones del puesto: catálogo vigente agrupado en cabecera y rural, más «Otro», «Otro municipio» y «No inscrito». */
-export function opcionesPuesto(cat, valor) {
+/** Opciones del puesto: catálogo vigente agrupado en cabecera y rural, más «Otro», «Otro municipio» y «No inscrito». Un
+ * puesto inactivo dice « (inactivo)» (solo A y K los reciben). El puesto guardado que no está en el catálogo (inactivo
+ * para P, borrado o de otra elección) va primero y elegido, con su nombre guardado (`v`, la votación) y « (fuera del
+ * catálogo)»: sin esa opción la lista quedaría en «—» y guardar solo la mesa borraría el puesto. */
+export function opcionesPuesto(cat, valor, v = null) {
   const puestos = cat.puestos || [];
   const grupo = (area, t) => {
     const ps = puestos.filter((x) => (area === 'rural' ? x.area === 'rural' : x.area !== 'rural'));
-    return ps.length ? html`<optgroup label="${t}">${ps.map((x) => html`<option value="${x.id}" ${String(valor) === String(x.id) ? 'selected' : ''}>${x.codigo ? x.codigo + ' · ' : ''}${titulo(x.nombre)}</option>`)}</optgroup>` : '';
+    return ps.length ? html`<optgroup label="${t}">${ps.map((x) => html`<option value="${x.id}" ${String(valor) === String(x.id) ? 'selected' : ''}>${x.codigo ? x.codigo + ' · ' : ''}${titulo(x.nombre)}${x.activo === false ? ' (inactivo)' : ''}</option>`)}</optgroup>` : '';
   };
+  const fuera = /^\d+$/.test(String(valor ?? '')) && !puestos.some((x) => String(x.id) === String(valor));
+  const guardado = fuera ? html`<option value="${valor}" selected>${titulo(v?.puesto_nombre) || 'Puesto guardado'} (fuera del catálogo)</option>` : '';
   const extra = [['otro', 'Otro (sin verificar)'], ['otro_municipio', 'Vota en otro municipio'], ['no_inscrito', 'No está inscrito']];
-  return html`<option value="">—</option>${grupo('cabecera', 'Cabecera')}${grupo('rural', 'Rural')}
-    <optgroup label="Otros">${extra.map(([v, t]) => html`<option value="${v}" ${valor === v ? 'selected' : ''}>${t}</option>`)}</optgroup>`;
+  return html`<option value="">—</option>${guardado}${grupo('cabecera', 'Cabecera')}${grupo('rural', 'Rural')}
+    <optgroup label="Otros">${extra.map(([k, t]) => html`<option value="${k}" ${valor === k ? 'selected' : ''}>${t}</option>`)}</optgroup>`;
 }
 
-/** Campos de puesto y mesa a partir del selector: {puesto_id | puesto_texto | donde, municipio, mesa}. */
+/** Campos de puesto y mesa a partir del selector: {puesto_id | puesto_texto | donde, municipio, mesa}. La mesa que A y
+ * K escriben a mano va con `mesa_libre`: de 1 a 999 aunque el puesto tenga menos. */
 export function cuerpoVotacion(valor, { texto = '', municipio = '', mesa = '' } = {}) {
   const c = {};
   if (valor === 'otro') { c.puesto_texto = texto || null; c.donde = 'yondo'; } else if (valor === 'otro_municipio') { c.donde = 'otro_municipio'; c.municipio = municipio || null; } else if (valor === 'no_inscrito') c.donde = 'no_inscrito';
   else if (valor) { c.puesto_id = Number(valor); c.donde = 'yondo'; }
-  if (mesa !== '' && mesa != null && valor !== 'no_inscrito' && valor !== 'otro_municipio') c.mesa = String(mesa);
+  if (mesa !== '' && mesa != null && valor !== 'no_inscrito' && valor !== 'otro_municipio') {
+    c.mesa = String(mesa);
+    if (administra()) c.mesa_libre = true;
+  }
   return c;
 }
 
-/** Tope de mesa del puesto elegido (99 si no se sabe). */
-export const mesaMax = (cat, valor) => (cat.puestos || []).find((x) => String(x.id) === String(valor))?.mesas || 99;
+/** Tope de mesa del puesto elegido (99 si no se sabe). A y K, a mano (`libre`), guardan la mesa que digan, hasta 999
+ * (`MESA_MAX_ADMIN` de app/api/personas.py), aunque el catálogo tenga menos. */
+export const mesaMax = (cat, valor, libre = administra()) => (libre ? 999
+  : (cat.puestos || []).find((x) => String(x.id) === String(valor))?.mesas || 99);
 
 /** Campos de puesto y mesa para un formulario: muestran el texto o el municipio según la opción. */
 export function camposVotacion(cat, v = {}, { prefijo = '' } = {}) {
   const val = valorPuesto(v);
-  return html`<label class="campo"><span>Puesto de votación</span><select name="${prefijo}puesto" data-puesto>${opcionesPuesto(cat, val)}</select></label>
+  return html`<label class="campo"><span>Puesto de votación</span><select name="${prefijo}puesto" data-puesto>${opcionesPuesto(cat, val, v)}</select></label>
     <label class="campo" data-solo="otro" ${val === 'otro' ? '' : 'hidden'}><span>¿Cuál puesto?</span><input name="${prefijo}puesto_texto" maxlength="120" value="${v?.puesto_texto ?? ''}"></label>
     <label class="campo" data-solo="otro_municipio" ${val === 'otro_municipio' ? '' : 'hidden'}><span>Municipio</span><input name="${prefijo}municipio" maxlength="80" value="${v?.municipio ?? ''}"></label>
     <label class="campo" data-mesa ${val === 'otro_municipio' || val === 'no_inscrito' ? 'hidden' : ''}><span>Mesa</span><input name="${prefijo}mesa" type="number" min="1" max="${mesaMax(cat, val)}" inputmode="numeric" value="${v?.mesa ?? ''}"></label>`;
@@ -269,20 +280,29 @@ export const mediosDelRol = () => (administra()
   : MEDIOS_POR_ROL[sesion.rol] || []);
 
 /**
- * Bloque de autorización obligatoria y sin valor por defecto: «Sí» pide medio, canales, evidencia y mayor de 18; el
- * aviso de privacidad va en un recuadro. `name` de los campos con el prefijo `aut_`.
+ * El alta trae «Sí autoriza» marcado, con el medio «Formulario»: quien se registra ya aceptó la autorización de datos
+ * en un paso previo de aceptación. Quien registra lo puede cambiar. Los canales quedan sin marcar, como siempre.
  */
-export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'] } = {}) {
+const AUTORIZACION_PREVIA = Object.freeze({ estado: 'si', medio: 'formulario' });
+
+/**
+ * Bloque de autorización: «Sí» pide medio, canales, evidencia y mayor de 18; el aviso de privacidad va en un recuadro.
+ * `name` de los campos con el prefijo `aut_`. Sin valor por defecto, salvo `inicial` ({estado, medio}; el alta trae
+ * `AUTORIZACION_PREVIA`): esa respuesta sale marcada y se puede cambiar.
+ */
+export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'], inicial = null } = {}) {
   const t = { si: 'Sí autoriza', no: 'No autoriza', pendiente: 'Todavía no responde', revocada: 'Revocó' };
   const avisoTexto = cat.aviso_privacidad?.texto;
+  const estadoInicial = estados.includes(inicial?.estado) ? inicial.estado : null;
+  const medioInicial = estadoInicial === 'si' ? inicial.medio : null;
   return html`<fieldset class="bloque-autorizacion-ficha ancho">
     <legend>Autorización de tratamiento de datos${obligatoria ? ' *' : ''}</legend>
     ${avisoTexto ? html`<div class="recuadro-aviso"><b>Aviso de privacidad${cat.aviso_privacidad?.version ? ` (${cat.aviso_privacidad.version})` : ''}</b><p>${avisoTexto}</p>
       ${cat.aviso_privacidad?.responsable ? html`<small>Responsable: ${cat.aviso_privacidad.responsable}${cat.aviso_privacidad?.contacto ? ' · ' + cat.aviso_privacidad.contacto : ''}</small>` : ''}</div>`
       : html`<div class="recuadro-aviso"><b>Aviso de privacidad</b><p>Lea al titular el aviso de privacidad vigente antes de pedir su autorización.</p></div>`}
-    <div class="opciones-radio" role="radiogroup">${estados.map((e) => html`<label class="chip opcion"><input type="radio" name="aut_estado" value="${e}" ${obligatoria ? 'required' : ''}> ${t[e]}</label>`)}</div>
-    <div class="form" data-aut-si hidden>
-      <label class="campo"><span>Medio</span><select name="aut_medio">${mediosDelRol().map((m) => html`<option value="${m}">${MEDIOS_AUTORIZACION[m] || m}</option>`)}</select></label>
+    <div class="opciones-radio" role="radiogroup">${estados.map((e) => html`<label class="chip opcion"><input type="radio" name="aut_estado" value="${e}" ${obligatoria ? 'required' : ''} ${e === estadoInicial ? 'checked' : ''}> ${t[e]}</label>`)}</div>
+    <div class="form" data-aut-si ${estadoInicial === 'si' ? '' : 'hidden'}>
+      <label class="campo"><span>Medio</span><select name="aut_medio">${mediosDelRol().map((m) => html`<option value="${m}" ${m === medioInicial ? 'selected' : ''}>${MEDIOS_AUTORIZACION[m] || m}</option>`)}</select></label>
       <div class="campo ancho"><span>Canales autorizados</span><div class="chips">${Object.entries(CANALES_AUTORIZACION).map(([k, tx]) => html`<label class="chip opcion"><input type="checkbox" name="aut_canal" value="${k}"> ${tx}</label>`)}</div></div>
       <label class="campo ancho"><span>Evidencia</span><input name="aut_evidencia" maxlength="300" placeholder="Formato firmado, planilla 14, folio 3"></label>
       <label class="casilla ancho"><input type="checkbox" name="aut_mayor"> Declara ser mayor de 18 años</label>
@@ -671,7 +691,9 @@ export function formularioNuevaPersona({ cat, reunionId = null, nombreInicial = 
       ${necesidades.length ? html`<details class="bloque ancho secundario"><summary>Necesidades (opcional)</summary><div class="chips">${necesidades.map((e) => html`<button type="button" class="chip" data-et="${e.id}" aria-pressed="false">${e.nombre}</button>`)}</div></details>` : ''}
       ${camposAutorizacion(cat, { obligatoria: !esPlanillero(),
         // «Todavía no responde» es de A y K (el servidor se lo niega a los demás): sin responder, el alta queda pendiente
-        estados: administra() ? ['si', 'no', 'pendiente'] : ['si', 'no'] })}
+        estados: administra() ? ['si', 'no', 'pendiente'] : ['si', 'no'],
+        // «Sí autoriza», por formulario: quien se registra ya aceptó la autorización de datos en un paso previo
+        inicial: AUTORIZACION_PREVIA })}
       <div class="ancho" id="conflicto" aria-live="polite"></div>
     </form>`,
     pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="guardar">Guardar</button>`,

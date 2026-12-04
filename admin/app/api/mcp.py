@@ -244,8 +244,8 @@ def clave_de(db: Database, cfg, clave: str) -> ClaveMcp | None:
     if tipo == "datos" and vencida(doc):
         return None
     if uid != 0:
-        u = db.usuarios.find_one({"_id": uid, "activo": True}, {"rol": 1})
-        if not u or u.get("rol") not in ROLES_USUARIO:
+        u = db.usuarios.find_one({"_id": uid, "activo": True}, {"rol": 1, "eliminado": 1})
+        if not u or u.get("eliminado") or u.get("rol") not in ROLES_USUARIO:
             return None
         permisos = PERMISOS.get(u["rol"], frozenset())
         if tipo == "presentacion" and "*" not in permisos and "presentacion.ver" not in permisos:

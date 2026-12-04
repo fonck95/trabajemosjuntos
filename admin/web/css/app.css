@@ -970,7 +970,7 @@ dialog .cab .cerrar-dialogo svg { width: 20px; height: 20px; }
 /* Sin pie, lo último es el cuerpo: deja el margen de la barra de inicio del iPhone */
 @media (max-width: 640px) { dialog.sin-pie .cuerpo { padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
 
-/* Ficha (P6): en el celular «Unir» y «Suprimir» van en el menú ⋯ de la cabecera; las acciones que no caben en la barra
+/* Ficha (P6): en el celular «Unir» y «Eliminar» van en el menú ⋯ de la cabecera; las acciones que no caben en la barra
    de abajo, en «Más» (ficha.js las mide) */
 .cabecera .mas-ficha { display: none; }
 @media (max-width: 640px) {
@@ -980,6 +980,12 @@ dialog .cab .cerrar-dialogo svg { width: 20px; height: 20px; }
 .lista-mas-acciones { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .lista-mas-acciones .btn { min-height: 48px; justify-content: flex-start; white-space: normal; text-align: left; }
 .lista-mas-acciones .btn svg { width: 18px; height: 18px; flex: none; }
+/* «Eliminar»: las dos salidas una debajo de la otra, con su texto entero */
+.opciones-eliminar { display: grid; gap: 8px; }
+.opciones-eliminar .btn { min-height: 48px; justify-content: flex-start; white-space: normal; text-align: left; }
+/* Cédulas anteriores (A y K): cada una con su ✕ para quitarla, de 44 px con el dedo */
+.cedulas-anteriores .chip { gap: 2px; padding-right: 2px; }
+@media (pointer: coarse) { .cedulas-anteriores .chip .btn { min-width: 44px; } }
 
 /* Los avisos son solo texto: no atajan el toque ni el clic a lo que tapan mientras se ven («Guardar cambios», el pie
    del menú abierto) */
