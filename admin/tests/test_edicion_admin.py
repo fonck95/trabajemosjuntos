@@ -10,6 +10,7 @@
 
 P y C siguen con sus reglas. Solo datos inventados."""
 import json
+from pathlib import Path
 
 from app import modelo
 from ayudas_g3 import coordinador, persona
@@ -227,13 +228,19 @@ def test_eliminar_sin_bloquear_borra_lo_mismo_y_deja_volver_a_registrar(sesion, 
     r = como("planillero").post("/api/personas", json={"nombre": "Leocadia Inventada De Prueba", "cedula": "96004111",
                                                        "telefono": "3004440000", "forzar": True})
     assert r.status_code == 201, r.text
-    a = db.auditoria.find_one({"accion": "suprimir", "entidad_id": pid})
-    assert json.loads(a["detalle"]) == {"fichas": 2, "bloquear": False}
+    # Se audita aparte: no es una supresión de Ley 1581 ni cuenta en el indicador «Supresiones»
+    a = db.auditoria.find_one({"accion": "eliminar_persona", "entidad_id": pid})
+    assert json.loads(a["detalle"]) == {"fichas": 2} and "reuniones" not in a
+    assert db.auditoria.count_documents({"accion": "suprimir", "entidad_id": pid}) == 0
+    assert sesion.get("/api/yo/indicadores").json()["administracion"]["supresiones"] == 0
+    assert "eliminar_persona: 'eliminó'" in (Path(__file__).parents[1] / "web/js/vistas/panel.js").read_text()
     # Por defecto sigue siendo la supresión (Ley 1581): deja huella y bloquea; el coordinador también la hace
     otra = persona(db, nombre="MACARIA INVENTADA SUPRIME", cedula="96004222")
-    assert coordinador(sesion.app, db).delete(f"/api/personas/{otra}").status_code == 200
+    k = coordinador(sesion.app, db)
+    assert k.delete(f"/api/personas/{otra}").status_code == 200
     assert db.suprimidos.count_documents({}) > antes
     a = db.auditoria.find_one({"accion": "suprimir", "entidad_id": otra})
-    assert json.loads(a["detalle"]) == {"fichas": 1, "bloquear": True}
+    assert json.loads(a["detalle"]) == {"fichas": 1}
+    assert k.get("/api/yo/indicadores").json()["administracion"]["supresiones"] == 1
     r = sesion.post("/api/personas", json={"nombre": "Macaria Inventada Suprime", "cedula": "96004222", "forzar": True})
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "suprimida"

@@ -110,7 +110,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Database = De
         raise
     # Activo y clave temporal vigente se miran después de la clave: la respuesta es el mismo 401
     ok_usuario = (not ok_admin and u is not None and ok_clave and u.get("activo") is True
-                  and u.get("rol") in ROLES_USUARIO and not acceso.clave_vencida(u))
+                  and u.get("eliminado") is not True and u.get("rol") in ROLES_USUARIO and not acceso.clave_vencida(u))
     resolver_intento(db, iid, ip, ok_admin or ok_usuario, nh)
     if not (ok_admin or ok_usuario):
         # Lo escrito como usuario no se guarda (a veces es la clave): solo la cuenta, si existe

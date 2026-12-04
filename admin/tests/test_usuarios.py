@@ -280,6 +280,76 @@ def test_eliminar_usuario_deja_su_nombre_en_lo_que_registro(sesion, como):
     assert cat[uid]["usuario"] == c.usuario and cat[uid]["activo"] is False
 
 
+def test_eliminar_usuario_no_cambia_los_totales_del_equipo(sesion, como):
+    """Lo que hizo un usuario eliminado sigue a su nombre: los totales del equipo en Usuarios lo siguen contando, como
+    al desactivarlo. Solo su fila deja de salir."""
+    p = como("planillero")
+    r = p.post("/api/personas", json={"nombre": "Teodulfo Inventado Totales", "cedula": "96005111", "forzar": True})
+    assert r.status_code == 201, r.text
+    antes = sesion.get("/api/usuarios/indicadores").json()["totales"]
+    assert antes["creadas"] == 1 and antes["cedulas"] == 1
+    assert sesion.delete(f"/api/usuarios/{p.uid}").status_code == 200
+    despues = sesion.get("/api/usuarios/indicadores").json()
+    assert p.uid not in {x["uid"] for x in despues["usuarios"]}
+    assert despues["totales"] == {**antes, "planilleros_activos": antes["planilleros_activos"] - 1}
+
+
+def test_lo_que_se_cruza_con_eliminar_no_toca_la_lapida(sesion, como, monkeypatch):
+    """Editar, restablecer la clave y cerrar las sesiones leen al usuario y escriben después. Si A lo elimina en el
+    medio (aquí, en `_exigir_sobre`), la escritura no toca la lápida: 404, sin auditoría ni clave nueva."""
+    from app.api import usuarios as api_u
+    db = sesion.app.state.db
+    real, cruzar = api_u._exigir_sobre, {}
+
+    def con_eliminar_en_el_medio(adm, rol):
+        real(adm, rol)
+        uid = cruzar.pop("uid", None)
+        if uid is not None:
+            api_u.eliminar(uid, db=db, adm=acceso.quien_admin(sesion.app.state.cfg))
+
+    monkeypatch.setattr(api_u, "_exigir_sobre", con_eliminar_en_el_medio)
+    lugar = db.lugares.find_one({}, {"_id": 1})["_id"]
+    editar = {"activo": True, "asignacion": {"lugares": [lugar], "areas": []}}
+    for metodo, ruta, cuerpo, accion in (("patch", "", editar, "editar_usuario"),
+                                         ("post", "/clave", None, "restablecer_clave"),
+                                         ("delete", "/sesiones", None, "cerrar_sesiones")):
+        c = como("planillero")
+        uid = c.uid
+        db.usuarios.update_one({"_id": uid}, {"$set": {"activo": False}})
+        cruzar["uid"] = uid
+        kw = {"json": cuerpo} if cuerpo is not None else {}
+        r = getattr(sesion, metodo)(f"/api/usuarios/{uid}{ruta}", **kw)
+        assert r.status_code == 404, (ruta, r.text)
+        u = db.usuarios.find_one({"_id": uid})
+        assert u["eliminado"] is True and u["activo"] is False and "clave" not in u, ruta
+        assert u["asignacion"] == {"lugares": [], "areas": []} and not u["debe_cambiar_clave"], ruta
+        assert db.auditoria.count_documents({"accion": accion, "entidad_id": uid}) == 0, ruta
+
+
+def test_una_lapida_activa_no_entra_ni_abre_sesion(sesion, como):
+    """Defensa de fondo: aunque una lápida quedara activa y con clave, no entra, su sesión no vale y no abre una sesión
+    interna ni usa su clave MCP."""
+    from app import sesion_interna
+    from app.api import mcp, pantalla
+    db, cfg = sesion.app.state.db, sesion.app.state.cfg
+    c = como("planillero")
+    clave = "ypm_" + "l" * 43
+    db.claves_mcp.insert_one({"_id": pantalla.huella_clave(clave), "uid": c.uid, "tipo": "datos",
+                              "huella": pantalla.huella_de_sesion(db, cfg, c.uid), "alcances": [],
+                              "expira": datetime.now(timezone.utc) + timedelta(days=1),
+                              "creada": datetime.now(timezone.utc), "usada": None})
+    assert mcp.clave_de(db, cfg, clave) is not None and acceso.quien_de_uid(db, cfg, c.uid) is not None
+    db.usuarios.update_one({"_id": c.uid}, {"$set": {"eliminado": True}})  # activo, con clave y con sesión
+    assert c.get("/api/yo").status_code == 401
+    assert c.get("/api/catalogos").status_code == 401
+    assert _entrar(sesion.app, c.usuario, CLAVE_USUARIO)[1].status_code == 401
+    assert acceso.quien_de_uid(db, cfg, c.uid) is None
+    assert acceso._quien_de_usuario(db.usuarios.find_one({"_id": c.uid}), c.uid, None, None) is None
+    with pytest.raises(PermissionError):
+        sesion_interna.abrir(db, cfg, c.uid)
+    assert mcp.clave_de(db, cfg, clave) is None
+
+
 @pytest.mark.parametrize("rol", ["admin", "jefe", None])
 def test_rol_invalido_en_la_base_da_401(sesion, como, rol):
     db = sesion.app.state.db

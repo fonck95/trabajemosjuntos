@@ -51,7 +51,7 @@ un coordinador no aparecen acciones, y **Cambiar rol** no aparece nunca.
 | Cerrar sesiones | Cierra todas sus sesiones abiertas. |
 | Desbloquear | Borra sus ingresos fallidos recientes (si se equivocó varias veces y quedó esperando). |
 | Editar | Nombre, teléfono y asignación. No cierra sesiones: la asignación vale en la petición siguiente. |
-| Eliminar | Solo el administrador, con una confirmación. Ya no puede entrar y **no se puede deshacer**. Lo que registró (fichas, acercamientos, planillas, auditoría) sigue a su nombre. Se borran su clave, su teléfono, su asignación, sus sesiones, sus conversaciones con el asistente y sus claves de MCP, y suelta las personas que tenía tomadas en la cola. Deja de salir en Usuarios y en los selectores; su nombre de usuario no se puede volver a usar. |
+| Eliminar | Solo el administrador, con una confirmación. Ya no puede entrar y **no se puede deshacer**. Lo que registró (fichas, acercamientos, planillas, auditoría) sigue a su nombre. Se borran su clave, su teléfono, su asignación, sus sesiones, sus conversaciones con el asistente y sus claves de MCP, y suelta las personas que tenía tomadas en la cola. Deja de salir en Usuarios (lo que hizo sigue en los totales del equipo) y en los selectores; su nombre de usuario no se puede volver a usar. |
 
 Cambiar la clave del administrador en Railway cierra **todas** las sesiones, también las de los usuarios.
 

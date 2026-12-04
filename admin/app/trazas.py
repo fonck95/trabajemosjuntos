@@ -33,8 +33,9 @@ from . import modelo
 
 log = logging.getLogger(__name__)
 
-# Acciones sobre una persona que no la cambian (o que la borran: la supresión no deja rastro de reuniones)
-SIN_TRAZA = frozenset({"ver_sensibles", "suprimir"})
+# Acciones sobre una persona que no la cambian (o que la borran: la supresión y la eliminación no dejan rastro de
+# reuniones)
+SIN_TRAZA = frozenset({"ver_sensibles", "suprimir", "eliminar_persona"})
 # Registrar o quitar la asistencia lleva la traza de su reunión, pero no es intervenir a la persona: no cuenta en las
 # intervenciones (una persona agregada por error y quitada no aparece como intervenida)
 SOLO_ASISTENCIA = ["asistencia", "quitar_asistencia"]

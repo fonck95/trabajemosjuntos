@@ -13,9 +13,11 @@ compromiso de confidencialidad e indicadores) e indicadores por usuario (5.1) y 
   su nombre (la auditoría, `creado_por` de las fichas, los acercamientos y las planillas guardan su uid o su usuario).
   Se borran sus sesiones, sus ingresos fallidos, sus conversaciones con el asistente, sus claves y propuestas por MCP,
   y suelta las personas que tenía tomadas en la cola. El nombre de usuario queda reservado (índice único): no se puede
-  crear otro igual. La lápida no sale en la lista, los indicadores, el avance ni los selectores, y toda ruta de un
-  usuario responde 404 (`_usuario`): no se puede reactivar. Los catálogos la siguen trayendo, inactiva, para poner el
-  nombre a lo que hizo. Ni el administrador (uid 0) ni la propia cuenta se eliminan (409).
+  crear otro igual. La lápida no sale en la lista, las filas de los indicadores (lo que hizo sigue en los totales del
+  equipo), el avance ni los selectores, y toda ruta de un usuario responde 404 (`_usuario`, y sus escrituras filtran
+  también por `VIGENTE`): no se puede reactivar. El ingreso y las sesiones tampoco la aceptan. Los catálogos la siguen
+  trayendo, inactiva, para poner el nombre a lo que hizo. Ni el administrador (uid 0) ni la propia cuenta se eliminan
+  (409).
 * La clave temporal se muestra una sola vez (en la respuesta del alta o del restablecimiento), vence a las 72 h y no
   va a la auditoría ni a ningún GET.
 * Los indicadores de varios usuarios se calculan con un `$group` por usuario, no con una consulta por usuario:
@@ -468,11 +470,14 @@ def crear(body: UsuarioNuevo, request: Request, db: Database = Depends(obtener_d
 def indicadores_todos(desde: str | None = None, hasta: str | None = None, db: Database = Depends(obtener_db),
                       _: Quien = Depends(GESTIONAR)):
     d, h, td, th = periodo(desde, hasta)
-    usuarios = list(db.usuarios.find(VIGENTE, {"usuario": 1, "nombre": 1, "rol": 1, "activo": 1}).sort("usuario", 1))
-    ind = indicadores(db, [u["_id"] for u in usuarios], d, h, td, th)
+    # Los totales cuentan también lo que hicieron los eliminados (sigue a su nombre); sus filas no salen
+    todos = list(db.usuarios.find({}, {"usuario": 1, "nombre": 1, "rol": 1, "activo": 1, "eliminado": 1}
+                                  ).sort("usuario", 1))
+    usuarios = [u for u in todos if u.get("eliminado") is not True]
+    ind = indicadores(db, [u["_id"] for u in todos], d, h, td, th)
     filas = [{"uid": u["_id"], "usuario": u.get("usuario"), "nombre": u.get("nombre"), "rol": u.get("rol"),
               "activo": bool(u.get("activo")), **ind[u["_id"]]} for u in usuarios]
-    suma = lambda f: sum(f(x) for x in filas)  # noqa: E731
+    suma = lambda f: sum(f(x) for x in ind.values())  # noqa: E731
     totales = {
         "coordinadores_activos": sum(1 for u in usuarios if u.get("activo") and u.get("rol") == "coordinador"),
         "planilleros_activos": sum(1 for u in usuarios if u.get("activo") and u.get("rol") == "planillero"),
@@ -589,7 +594,8 @@ def editar(uid: int, body: UsuarioCambio, request: Request, db: Database = Depen
     actualizacion = {"$set": {**cambios, **extra, "actualizado_en": ahora}}
     if cierra:
         actualizacion["$inc"] = {"version": 1}
-    db.usuarios.update_one({"_id": uid}, actualizacion)
+    if not db.usuarios.update_one({"_id": uid, **VIGENTE}, actualizacion).matched_count:
+        raise HTTPException(404, "No existe ese usuario")  # A lo eliminó en el medio: la lápida no se toca
     if cierra:
         db.sesiones.delete_many({"uid": uid})
     if cierra or "asignacion" in cambios:
@@ -605,9 +611,11 @@ def editar(uid: int, body: UsuarioCambio, request: Request, db: Database = Depen
 def restablecer_clave(uid: int, db: Database = Depends(obtener_db), adm: Quien = Depends(GESTIONAR)):
     _exigir_sobre(adm, _usuario(db, uid).get("rol"))
     temporal, vence = acceso.clave_temporal(), acceso.vence_temporal()
-    db.usuarios.update_one({"_id": uid}, {"$set": {"clave": acceso.hashear_clave(temporal), "debe_cambiar_clave": True,
-                                                   "clave_temporal_vence": vence, "actualizado_en": bd.ahora()},
-                                          "$inc": {"version": 1}})
+    hecho = db.usuarios.update_one({"_id": uid, **VIGENTE}, {
+        "$set": {"clave": acceso.hashear_clave(temporal), "debe_cambiar_clave": True, "clave_temporal_vence": vence,
+                 "actualizado_en": bd.ahora()}, "$inc": {"version": 1}})
+    if not hecho.matched_count:
+        raise HTTPException(404, "No existe ese usuario")  # A lo eliminó en el medio: la lápida no recibe clave
     db.sesiones.delete_many({"uid": uid})
     bd.auditar(db, adm, "restablecer_clave", "usuario", uid, {"vence": vence})
     return {"clave_temporal": temporal, "vence": vence}
@@ -617,6 +625,8 @@ def restablecer_clave(uid: int, db: Database = Depends(obtener_db), adm: Quien =
 def cerrar_sesiones(uid: int, db: Database = Depends(obtener_db), adm: Quien = Depends(GESTIONAR)):
     _exigir_sobre(adm, _usuario(db, uid).get("rol"))
     n = acceso.cerrar_sesiones(db, uid)
+    if n is None:
+        raise HTTPException(404, "No existe ese usuario")
     bd.auditar(db, adm, "cerrar_sesiones", "usuario", uid, {"cerradas": n})
     return {"cerradas": n}
 

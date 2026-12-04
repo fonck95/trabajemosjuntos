@@ -116,6 +116,7 @@ def test_traza_por_asistencia_por_quien_la_creo_y_por_la_pantalla():
     assert t(_q(uid=5), 10, "nota", 4) == [2, 4]
     # Ni las lecturas ni el sistema
     assert t(_q(uid=5), 10, "ver_sensibles") == [] and t(_q(uid=5), 10, "suprimir") == []
+    assert t(_q(uid=5), 10, "eliminar_persona") == []  # eliminar un registro errado tampoco deja rastro
     assert trazas.reuniones_del_cambio(db, "sistema", "editar", 10, None, AHORA) == []
     assert trazas.reuniones_del_cambio(db, None, "editar", 10, None, AHORA) == []
     # Una hora con dígitos que no son ASCII no es una hora (no rompe la ventana)

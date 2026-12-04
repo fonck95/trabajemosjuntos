@@ -235,8 +235,10 @@ todas las fichas que se unieron con ella, borra sus coincidencias y el detalle d
 cifradas (HMAC con una clave aleatoria guardada en la base) de su
 cédula, sus trámites y su ficha o celular junto con el nombre, para que las próximas importaciones no la vuelvan a
 crear. Nunca se guarda el nombre solo: otra persona con el mismo nombre sigue entrando. La salida «Eliminar (registro
-errado o de prueba)» borra lo mismo pero sin huellas (`DELETE /api/personas/{id}?bloquear=0`): la persona se puede
-volver a registrar. Si alguien que pidió la supresión vuelve a autorizar, A y K pueden usar de nuevo su cédula en una
+errado o de prueba)» borra lo mismo pero sin huellas, y en las planillas por foto solo suelta su fila, sin borrarla ni
+borrar la foto (`DELETE /api/personas/{id}?bloquear=0`; en la auditoría es `eliminar_persona`, que no cuenta como
+supresión): la persona se puede volver a registrar o cargar desde esa planilla. Si alguien que pidió la supresión
+vuelve a autorizar, A y K pueden usar de nuevo su cédula en una
 ficha que ya tenga la autorización «Sí autoriza», tras una confirmación. Los datos que provienen de
 bases oficiales (por ejemplo, las del SISBÉN) solo pueden usarse
 para la finalidad con la que se recogieron; revise con un abogado el uso que se le dará a la base antes de operarla.

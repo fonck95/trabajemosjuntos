@@ -350,7 +350,7 @@ def sesion_actual(db: Database, request: Request) -> dict | None:
         # Solo valen las sesiones de la credencial vigente
         return s if hmac.compare_digest(str(s.get("huella") or ""), huella(cfg)) else None
     u = db.usuarios.find_one({"_id": s["uid"], "activo": True}, {"clave": 0})
-    if u is None or u.get("rol") not in ROLES_USUARIO:
+    if u is None or u.get("eliminado") or u.get("rol") not in ROLES_USUARIO:
         return None
     if not hmac.compare_digest(str(s.get("huella") or ""), huella_usuario(cfg, u)):
         return None

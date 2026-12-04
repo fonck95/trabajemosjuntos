@@ -1951,7 +1951,7 @@ def suprimir(pid: int, bloquear: bool = True, db: Database = Depends(obtener_db)
     (acercamientos y autorizaciones anónimos, idempotencia, conversaciones, filas de planillas) y sus datos de la
     auditoría (`bd.suprimir`). Por defecto es la supresión a pedido del titular (Ley 1581): deja una huella cifrada
     para que nadie la vuelva a registrar ni una importación la vuelva a crear. Con `bloquear=0` (un registro errado o
-    de prueba) no deja huella: se puede volver a registrar."""
+    de prueba) no deja huella y de las planillas solo suelta su fila: se puede volver a registrar o cargar."""
     if not db.personas.find_one({"_id": pid}, {"_id": 1}):
         raise HTTPException(404, "No existe")
     bd.suprimir(db, pid, quien, quien.ip, bloquear=bloquear)

@@ -291,6 +291,41 @@ def test_la_supresion_vacia_las_filas_y_borra_la_foto(cliente, sesion, monkeypat
     assert db.personas.count_documents({"nombre": {"$regex": "BORRAR"}}) == 0  # no se volvieron a crear
 
 
+def test_eliminar_un_registro_errado_solo_suelta_su_fila(cliente, sesion, monkeypatch):
+    """«Eliminar (registro errado o de prueba)» (`bloquear=0`) no es una supresión: la fila que el cotejo o la carga
+    le dio a esa ficha solo se suelta. No se marca ni se vacía, la foto queda y la fila se vuelve a cotejar y a
+    cargar."""
+    db = cliente.app.state.db
+    (errada, de_prueba, otra) = insertar_personas(db, [
+        {"nombre": "GUMERCINDA INVENTADA ERRADA", "cedula": "90008101"},
+        {"nombre": "TELESFORO INVENTADO DE PRUEBA", "cedula": "90008102"},
+        {"nombre": "FILOMENO INVENTADO QUEDA", "cedula": "90008103"}])
+    pid = _leida(cliente, sesion, monkeypatch, filas=[
+        fila(1, cedula="90008101", nombre="GUMERCINDA INVENTADA ERRADA", celular="3106660101"),
+        fila(2, cedula="90008102", nombre="TELESFORO INVENTADO DE PRUEBA"),
+        fila(3, cedula="90008103", nombre="FILOMENO INVENTADO QUEDA")])
+    s = sesion.post(f"/api/planillas/{pid}/simular", json={}).json()
+    assert {f["n"]: f["persona_id"] for f in s["filas"]} == {1: errada, 2: de_prueba, 3: otra}
+    assert sesion.post(f"/api/planillas/{pid}/cargar", json={"filas": [2]}).json()["filas"]["2"]["persona_id"] == \
+        de_prueba
+    for ficha in (errada, de_prueba):
+        assert sesion.delete(f"/api/personas/{ficha}", params={"bloquear": 0}).status_code == 200
+    doc = db.planillas.find_one({"_id": pid})
+    assert doc["foto"] is not None and doc["filas_suprimidas"] == []
+    assert doc["filas_pid"]["1"] is None and doc["filas_pid"]["3"] == otra
+    assert doc["cargadas"]["2"]["persona_id"] is None and set(doc["personas"]) == {otra}
+    v = sesion.get(f"/api/planillas/{pid}").json()
+    assert v["con_foto"] is True
+    assert {f["n"]: f["estado"] for f in v["filas"]}[1] == "pendiente"
+    assert next(f for f in v["filas"] if f["n"] == 1)["valores"]["cedula"] == "90008101"
+    # Se vuelve a cotejar (ya no hay ficha con esa cédula) y se carga como nueva
+    s = sesion.post(f"/api/planillas/{pid}/simular", json={}).json()
+    assert {f["n"]: f["estado"] for f in s["filas"]}[1] == "nueva"
+    c = sesion.post(f"/api/planillas/{pid}/cargar", json={}).json()
+    assert c["filas"]["1"]["estado"] == "nueva" and c["filas"]["1"]["persona_id"] not in (None, errada)
+    assert db.personas.find_one({"_id": c["filas"]["1"]["persona_id"]})["cedula"] == "90008101"
+
+
 def test_k_coteja_y_carga_como_a(cliente, sesion, monkeypatch):
     from conftest import CLAVE_USUARIO
     from fastapi.testclient import TestClient
