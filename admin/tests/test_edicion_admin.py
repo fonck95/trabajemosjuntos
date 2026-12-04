@@ -351,6 +351,51 @@ def test_no_autoriza_borra_los_sensibles_y_ya_no_se_registran(sesion, como):
     assert db.personas.find_one({"_id": pid})["sensibles"] == {"victima": "Sí"}
 
 
+def test_no_autoriza_corregido_a_pendiente_cuenta_como_los_demas(sesion, como):
+    """Si A corrige un «No autoriza» a «Todavía no responde» (pendiente), la ficha cuenta como las demás, igual que en el
+    resto del sistema: se le registran datos sensibles sin otro «sí» (decisión del responsable, en el README)."""
+    db = sesion.app.state.db
+    pid = persona(db, nombre="FILOMENA INVENTADA CORREGIDA", tipo_documento="CC")
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    assert sesion.post(f"/api/personas/{pid}/autorizacion", json={"estado": "no"}).status_code == 200
+    assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}}).status_code == 422
+    assert sesion.post(f"/api/personas/{pid}/autorizacion", json={"estado": "pendiente"}).status_code == 200
+    assert db.personas.find_one({"_id": pid})["consentimiento"] == "pendiente"
+    assert como("planillero").patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}}).status_code == 200
+    assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 200
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {"victima": "Sí", "etnia": "Raizal"}
+    assert "«Pendiente», vuelven a registrarse" in (Path(__file__).parents[1] / "README.md").read_text()
+
+
+def test_a_un_menor_no_se_le_registran_datos_sensibles(sesion, como):
+    """Ley 1581, art. 7: con los sensibles activos y sin autorización por categoría, a un menor de edad (TI o menos de
+    18 años) nadie le registra un dato sensible, ni siquiera A o K. Borrar uno guardado sí se puede (A y K)."""
+    db = sesion.app.state.db
+    k = coordinador(sesion.app, db)
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    ti = persona(db, nombre="TEODORA INVENTADA MENOR", tipo_documento="TI", sensibles={"victima": "Sí"})
+    nino = persona(db, nombre="PRUDENCIO INVENTADO MENOR", tipo_documento="CC", edad=12)
+    for pid in (ti, nino):
+        for quien in (sesion, k, como("planillero")):
+            r = quien.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}})
+            assert r.status_code in (403, 409, 422), r.text
+            if r.status_code == 422:
+                assert "menor de edad" in r.json()["detail"]
+        assert "etnia" not in (db.personas.find_one({"_id": pid}).get("sensibles") or {})
+    r = sesion.patch(f"/api/personas/{ti}", json={"sensibles": {"etnia": "Raizal"}})
+    assert r.status_code == 422 and "menor de edad" in r.json()["detail"]
+    # Borrar lo guardado sí
+    r = sesion.patch(f"/api/personas/{ti}", json={"sensibles": {"victima": None}})
+    assert r.status_code == 200, r.text
+    assert db.personas.find_one({"_id": ti})["sensibles"] == {}
+    # La edad que llega en la misma petición también cuenta
+    adulta = persona(db, nombre="CASIMIRA INVENTADA ADULTA", tipo_documento="CC", edad=40)
+    r = sesion.patch(f"/api/personas/{adulta}", json={"edad": 12, "sensibles": {"etnia": "Raizal"}})
+    assert r.status_code == 422 and "menor de edad" in r.json()["detail"]
+    assert not (db.personas.find_one({"_id": adulta}).get("sensibles") or {})
+    assert sesion.patch(f"/api/personas/{adulta}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 200
+
+
 # ───────────────────────────── Eliminar ─────────────────────────────
 
 def test_eliminar_sin_bloquear_borra_lo_mismo_y_deja_volver_a_registrar(sesion, como):

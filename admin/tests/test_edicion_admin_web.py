@@ -22,9 +22,9 @@ from app import acceso, modelo, proyeccion
 from test_agente_mapa import requiere_navegador
 from test_formularios_datos import panel_sin_base  # noqa: F401 (fixture)
 
-GUION = r"""// Uso: node <guion> <url del panel> <rol> <permisos en JSON> <editables en JSON> <movil: 0|1>
+GUION = r"""// Uso: node <guion> <url del panel> <rol> <permisos en JSON> <editables en JSON> <movil: 0|1> [menor: 0|1]
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const [base, rol, permisos, editables, movil] = process.argv.slice(2);
+const [base, rol, permisos, editables, movil, menor] = process.argv.slice(2);
 const adm = rol !== 'planillero';
 (async () => {
   const b = await chromium.launch();
@@ -40,7 +40,7 @@ const adm = rol !== 'planillero';
     requiere_actualizacion: null, telefono: '3001112233',
     telefonos: [{ numero: '3001112233', tipo: 'celular', estado: 'sin_verificar', fuentes: ['panel'] }],
     sensibles_autorizados: [], sensibles_registrados: ['etnia'], extra: { vereda_vieja: 'La Inventada' },
-    editables: JSON.parse(editables) };
+    editables: JSON.parse(editables), ...(menor === '1' ? { menor: true } : {}) };
   const catalogo = { lugares: [{ id: 1, nombre: 'EL PRADO', tipo: 'barrio', zona: 'urbana' }], puestos: [], etiquetas: [],
     campos: [{ id: 1, clave: 'vereda_vieja', etiqueta: 'Vereda antigua', tipo: 'texto', activo: false }],
     sensibles_activos: true };
@@ -112,6 +112,14 @@ const adm = rol !== 'planillero';
   };
   // Las listas sensibles: [nombre, deshabilitada, opciones] (ninguna categoría autorizada en la ficha)
   v.sens = await page.$$eval(`${f} select[name^="sens_"]`, (xs) => xs.map((x) => [x.name, x.disabled, [...x.options].map((o) => o.value)]));
+  if (menor === '1') {
+    // Un menor de edad: solo se mira el bloque sensible
+    v.nota_sensibles = await page.$eval(`${f} details[data-bloque="sensibles"] > p.sec`, (x) => x.textContent);
+    v.errores = errores;
+    console.log(JSON.stringify(v));
+    await b.close();
+    return;
+  }
   await page.click(`${F} [data-menu-tel="3001112233"]`);
   v.menu_tel = await page.$$eval('dialog[open] [data-accion-tel]', (xs) => xs.map((x) => x.dataset.accionTel));
   await page.click('dialog[open] [data-cerrar]');
@@ -221,10 +229,10 @@ CASOS = [
 ]
 
 
-def _correr(panel, tmp_path, rol, permisos, editables, movil) -> dict:
+def _correr(panel, tmp_path, rol, permisos, editables, movil, menor="0") -> dict:
     guion = tmp_path / "edicion_admin.cjs"
     guion.write_text(GUION, encoding="utf-8")
-    r = subprocess.run(["node", str(guion), panel, rol, json.dumps(permisos), json.dumps(editables), movil],
+    r = subprocess.run(["node", str(guion), panel, rol, json.dumps(permisos), json.dumps(editables), movil, menor],
                        capture_output=True, text=True, timeout=180)
     assert r.returncode == 0, (r.stdout[-3000:], r.stderr[-3000:])
     return json.loads(r.stdout.strip().splitlines()[-1])
@@ -296,3 +304,17 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
     assert p[11] == ("DELETE", "/api/personas/9?bloquear=0", None)
     assert v["idas"] == ["/personas"]
     assert len(p) == 12
+
+
+@requiere_navegador
+@pytest.mark.parametrize("rol,permisos,editables", CASOS, ids=[c[0] for c in CASOS])
+def test_a_un_menor_no_se_le_eligen_datos_sensibles(panel_sin_base, tmp_path, rol, permisos, editables):
+    """La ficha de un menor de edad no ofrece valores sensibles a nadie (Ley 1581, art. 7); A y K siguen pudiendo
+    borrar el que ya estaba guardado."""
+    v = _correr(panel_sin_base, tmp_path, rol, permisos, editables, "0", menor="1")
+    assert v["errores"] == []
+    borrar = ["-"] if rol != "planillero" else []
+    assert v["sens"] == [["sens_etnia", rol == "planillero", ["", *borrar]],
+                         ["sens_discapacidad", True, [""]],
+                         ["sens_victima", True, [""]]]
+    assert "menor de edad" in v["nota_sensibles"]

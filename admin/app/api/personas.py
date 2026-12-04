@@ -1216,9 +1216,11 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                                          for k in [*poner_x, *quitar_x]}}
     # Datos sensibles (1.3): con los sensibles activos, quien edita la ficha registra cualquier categoría, sin una
     # autorización por categoría (todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo
-    # aceptan antes de registrarse). Quien dijo «no» no recibe datos sensibles: su «no» los borró. Borrar un valor
-    # (null) es de A y K, que lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo.
-    # P no vacía un dato, como en los demás campos
+    # aceptan antes de registrarse). Mientras la ficha diga «no» (o «revocada») no recibe datos sensibles: su «no» los
+    # borró; si A corrige la autorización a «pendiente», cuenta como las demás, igual que en el resto del sistema. A
+    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol. Borrar un valor (null) es de A y K, que
+    # lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo. P no vacía un dato,
+    # como en los demás campos
     if body.sensibles is not None:
         solo_borrar = adm and all(_vacio(v) for v in body.sensibles.values())
         if not modelo.leer_ajustes(db).get("sensibles_activos") and not solo_borrar:
@@ -1235,6 +1237,8 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             if not _vacio(v) and antes.get("consentimiento") == "no":
                 raise HTTPException(422, "Esta persona no autorizó el tratamiento de sus datos: sus datos sensibles "
                                          "no se registran")
+            if not _vacio(v) and (modelo.es_menor(antes) or modelo.es_menor(despues)):
+                raise HTTPException(422, "Los datos sensibles de un menor de edad no se registran")
             if _vacio(v):
                 quitar_s.append(c)
             elif v not in modelo.SENSIBLES[c]["valores"]:

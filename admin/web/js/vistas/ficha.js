@@ -481,15 +481,16 @@ export async function vistaFicha(el, { params, ir }) {
 
   // Datos sensibles: con el ajuste activo, quien edita la ficha elige el valor de cualquier categoría, sin una
   // autorización por categoría (la persona autorizó el tratamiento de sus datos); los valores no vienen en la ficha.
-  // Quien dijo «No autoriza» no recibe datos sensibles (su «no» los borró). A y K borran un valor guardado («Borrar el
-  // dato»). Con el ajuste apagado, A y K solo ven los guardados: «Ver valores» y «Borrar el dato»
+  // Quien dijo «No autoriza» no recibe datos sensibles (su «no» los borró), ni un menor de edad (Ley 1581, art. 7). A y
+  // K borran un valor guardado («Borrar el dato»). Con el ajuste apagado, A y K solo ven los guardados: «Ver valores» y
+  // «Borrar el dato»
   function bloqueSensibles() {
     const activos = !!cat.sensibles_activos;
     const noAutorizo = p.consentimiento === 'no';
-    const poner = activos && !noAutorizo;
+    const poner = activos && !noAutorizo && !p.menor;
     const registrados = p.sensibles_registrados || [];
     return html`<details class="bloque" data-bloque="sensibles"><summary>Datos sensibles</summary>
-      <p class="sec">${!activos ? 'Desactivados: solo puede ver o borrar los guardados.' : noAutorizo ? 'No autorizó el tratamiento de sus datos: no se registran datos sensibles.' : 'Los valores no se muestran en la ficha.'}</p>
+      <p class="sec">${!activos ? 'Desactivados: solo puede ver o borrar los guardados.' : noAutorizo ? 'No autorizó el tratamiento de sus datos: no se registran datos sensibles.' : p.menor ? 'Es menor de edad: no se registran datos sensibles.' : 'Los valores no se muestran en la ficha.'}</p>
       <div class="form">${Object.entries(SENSIBLES).filter(([k]) => activos || registrados.includes(k)).map(([k, s]) => {
         const borrar = adm && registrados.includes(k);
         return html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>

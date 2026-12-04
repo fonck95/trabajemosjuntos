@@ -253,8 +253,9 @@ para la finalidad con la que se recogieron; revise con un abogado el uso que se 
 **Datos sensibles** (etnia, discapacidad, víctima). Se recogen solo con el ajuste encendido (Ajustes → Datos sensibles
 y compromiso). Con él, quien edita la ficha (A, K y P) elige el valor de cualquier categoría, sin una autorización por
 categoría: todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo aceptan en un paso
-previo. Un «No autoriza» borra los datos sensibles, y a esa persona ya no se le registran. Borrar un valor es de A y K,
-también con el ajuste apagado. Los valores no salen en la ficha: A y K los ven con «Ver valores», que queda auditado
+previo. Un «No autoriza» borra los datos sensibles, y mientras la ficha siga en «No autoriza» no se registran (si el
+administrador corrige la autorización a «Pendiente», vuelven a registrarse). A un menor de edad no se le registran
+datos sensibles. Borrar un valor es de A y K, también con el ajuste apagado. Los valores no salen en la ficha: A y K los ven con «Ver valores», que queda auditado
 sin los valores.
 
 El **asistente** le manda al modelo, que corre fuera del panel (en Mnemo y el proveedor de modelos de esa cuenta, o en
