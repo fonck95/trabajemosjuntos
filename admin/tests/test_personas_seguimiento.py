@@ -2,7 +2,7 @@
 atendido», duplicado, avisos de coherencia, datos sensibles con autorización, votación desde el panel, alta con
 autorización y alta simultánea. Solo datos inventados."""
 from app import modelo
-from ayudas_g3 import persona, puesto
+from ayudas_g3 import coordinador, persona, puesto
 
 
 def test_situacion_no_disponible_y_atendido(sesion, como):
@@ -92,12 +92,23 @@ def test_votacion_desde_el_panel(sesion, como):
     f = p.patch(f"/api/personas/{pid}", json={"puesto_id": 904, "mesa": 9}).json()
     assert f["votacion"]["mesa"] is None and f["votacion"]["estado"] == "por_confirmar" and f["votacion"]["mesa_texto"] == "9"
     assert any(a["campo"] == "votacion" and a["valor"]["puesto_id"] == 903 for a in f["alternos"])
-    # A (y K) sí guardan la mesa que digan como número, de 1 a 999, aunque el puesto tenga menos (el catálogo puede
-    # no estar al día): no queda por confirmar. Más de 999 sí
-    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 9}).json()
+    # A (y K), a mano (`mesa_libre`, lo manda su formulario), sí guardan la mesa que digan como número, de 1 a 999,
+    # aunque el puesto tenga menos (el catálogo puede no estar al día): no queda por confirmar. Más de 999 sí
+    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 9, "mesa_libre": True}).json()
     assert (f["votacion"]["puesto_id"], f["votacion"]["mesa"], f["votacion"]["estado"]) == (904, 9, "sin_verificar")
-    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 1000}).json()
+    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 1000, "mesa_libre": True}).json()
     assert f["votacion"]["mesa"] is None and f["votacion"]["estado"] == "por_confirmar"
+    # Sin la marca (el asistente, las planillas por foto: lo que lee el modelo) rige el tope del puesto, también con la
+    # sesión de A o K; P no gana nada con la marca
+    k = coordinador(sesion.app, db)
+    try:
+        for quien, cuerpo in ((sesion, {"mesa": 8}), (k, {"puesto_texto": "Coliseo inventado el Naranjo", "mesa": "111"}),
+                              (p, {"mesa": 7, "mesa_libre": True})):
+            v = quien.patch(f"/api/personas/{pid}", json=cuerpo).json()["votacion"]
+            assert (v["puesto_id"], v["mesa"], v["mesa_texto"], v["estado"]) == \
+                (904, None, str(cuerpo["mesa"]), "por_confirmar"), cuerpo
+    finally:
+        k.close()
     # P no vacía el puesto; verificado con el titular
     assert p.patch(f"/api/personas/{pid}", json={"puesto_id": None}).status_code == 422
     f = p.patch(f"/api/personas/{pid}", json={"mesa": 3, "votacion_verificada": True}).json()

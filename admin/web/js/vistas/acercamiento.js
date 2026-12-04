@@ -69,7 +69,7 @@ function bloqueDictados(cat, faltan) {
   return html`<details class="bloque-dictados"><summary>Datos que dictó</summary><div class="form">
     ${campos.includes('cedula') ? html`<label class="campo"><span>Cédula</span><input name="d_cedula" inputmode="numeric" autocomplete="off" maxlength="15"></label>` : ''}
     ${campos.includes('puesto') ? html`<label class="campo"><span>Puesto de votación</span><select name="d_puesto_id"><option value="">—</option>${puestos.map((x) => html`<option value="${x.id}">${x.codigo ? x.codigo + ' · ' : ''}${titulo(x.nombre)}</option>`)}</select></label>` : ''}
-    ${campos.includes('mesa') ? html`<label class="campo"><span>Mesa</span><input name="d_mesa" type="number" min="1" max="${mesaMax(cat, '')}" inputmode="numeric"></label>` : ''}
+    ${campos.includes('mesa') ? html`<label class="campo"><span>Mesa</span><input name="d_mesa" type="number" min="1" max="${mesaMax(cat, '', false)}" inputmode="numeric"></label>` : ''}
   </div></details>`;
 }
 
@@ -241,9 +241,9 @@ export async function dialogoAcercamiento(p, { canal = null, indice = null, resu
   });
   form.addEventListener('change', (e) => {
     if (e.target.name === 'telefono_indice') pintarAvisos();
-    // La mesa dictada va de 1 a las mesas del puesto elegido (99 si el catálogo del rol no las trae)
+    // La mesa dictada va de 1 a las mesas del puesto elegido (99 si el catálogo del rol no las trae), también para A y K
     const mesa = e.target.name === 'd_puesto_id' && $('[name="d_mesa"]', form);
-    if (mesa) mesa.max = mesaMax(cat, e.target.value);
+    if (mesa) mesa.max = mesaMax(cat, e.target.value, false);
   });
 
   function cuerpo() {

@@ -680,11 +680,10 @@ export async function vistaAjustes(el, { q } = {}) {
   }
 
   /** «Borrar» un puesto, en un solo diálogo (DELETE /api/puestos/{id}). Si tiene habitantes se elige si pasan a otro
-   * puesto de la misma elección o quedan sin puesto (su nombre queda escrito, «por confirmar»). Sin habitantes va con
-   * `soltar=1`: una ficha unida o suprimida también puede guardar el puesto y no debe impedir borrarlo. */
-  function borrarPuesto(p, lista) {
-    const n = p.personas || 0;
-    const otros = lista.filter((x) => x.id !== p.id && x.eleccion === p.eleccion);
+   * puesto de la misma elección o quedan sin puesto (su nombre queda escrito, «por confirmar»). Sin habitantes solo
+   * pregunta; si alguien tomó el puesto mientras tanto, el servidor responde 409 y el diálogo vuelve con las opciones. */
+  function borrarPuesto(p, lista, n = p.personas || 0) {
+    const otros = lista.filter((x) => x.id !== p.id && x.eleccion === p.eleccion && !x.borrando);
     let enCurso = false;
     const { el: d, cerrar } = dialogo({ titulo: `Borrar puesto ${p.codigo}`,
       cuerpo: n ? html`<form class="form" id="f-borrar-puesto">
@@ -701,12 +700,12 @@ export async function vistaAjustes(el, { q } = {}) {
     const boton = $('#borrar-puesto-si', d);
     boton.onclick = async () => {
       const pasar = !!f && f.destino.value === 'otro';
-      const q = pasar ? `reasignar_a=${Number(f.reasignar_a.value)}` : 'soltar=1';
+      const q = !n ? '' : pasar ? `?reasignar_a=${Number(f.reasignar_a.value)}` : '?soltar=1';
       const destino = pasar ? otros.find((x) => String(x.id) === f.reasignar_a.value) : null;
       enCurso = true;
       boton.disabled = true;
       try {
-        const r = await api.del(`/api/puestos/${p.id}?${q}`);
+        const r = await api.del(`/api/puestos/${p.id}${q}`);
         enCurso = false;
         cerrar();
         const fuera = r?.mesas_fuera_de_rango || 0;
@@ -716,6 +715,7 @@ export async function vistaAjustes(el, { q } = {}) {
         await pintar();
       } catch (err) {
         enCurso = false;
+        if (!n && err?.codigo === 'puesto_con_personas') { cerrar(); borrarPuesto(p, lista, err.detalle.personas || 1); return; }
         boton.disabled = false;
         avisoError(err);
       }

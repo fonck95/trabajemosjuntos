@@ -230,18 +230,22 @@ export function opcionesPuesto(cat, valor, v = null) {
     <optgroup label="Otros">${extra.map(([k, t]) => html`<option value="${k}" ${valor === k ? 'selected' : ''}>${t}</option>`)}</optgroup>`;
 }
 
-/** Campos de puesto y mesa a partir del selector: {puesto_id | puesto_texto | donde, municipio, mesa}. */
+/** Campos de puesto y mesa a partir del selector: {puesto_id | puesto_texto | donde, municipio, mesa}. La mesa que A y
+ * K escriben a mano va con `mesa_libre`: de 1 a 999 aunque el puesto tenga menos. */
 export function cuerpoVotacion(valor, { texto = '', municipio = '', mesa = '' } = {}) {
   const c = {};
   if (valor === 'otro') { c.puesto_texto = texto || null; c.donde = 'yondo'; } else if (valor === 'otro_municipio') { c.donde = 'otro_municipio'; c.municipio = municipio || null; } else if (valor === 'no_inscrito') c.donde = 'no_inscrito';
   else if (valor) { c.puesto_id = Number(valor); c.donde = 'yondo'; }
-  if (mesa !== '' && mesa != null && valor !== 'no_inscrito' && valor !== 'otro_municipio') c.mesa = String(mesa);
+  if (mesa !== '' && mesa != null && valor !== 'no_inscrito' && valor !== 'otro_municipio') {
+    c.mesa = String(mesa);
+    if (administra()) c.mesa_libre = true;
+  }
   return c;
 }
 
-/** Tope de mesa del puesto elegido (99 si no se sabe). A y K guardan la mesa que digan, hasta 999 (`MESA_MAX_ADMIN` de
- * app/api/personas.py), aunque el catálogo tenga menos. */
-export const mesaMax = (cat, valor) => (administra() ? 999
+/** Tope de mesa del puesto elegido (99 si no se sabe). A y K, a mano (`libre`), guardan la mesa que digan, hasta 999
+ * (`MESA_MAX_ADMIN` de app/api/personas.py), aunque el catálogo tenga menos. */
+export const mesaMax = (cat, valor, libre = administra()) => (libre ? 999
   : (cat.puestos || []).find((x) => String(x.id) === String(valor))?.mesas || 99);
 
 /** Campos de puesto y mesa para un formulario: muestran el texto o el municipio según la opción. */

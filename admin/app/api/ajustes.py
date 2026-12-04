@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -429,6 +430,16 @@ def crear_puesto(body: PuestoIn, db: Database = Depends(obtener_db),
     return _puesto(doc)
 
 
+UNICO_PUESTO = {"mensaje": "Es el único puesto activo de la elección vigente: cree o active otro primero",
+                "codigo": "unico_puesto"}
+
+
+def _otro_activo(db: Database, eleccion: str, puesto_id: int) -> bool:
+    """¿La elección tiene otro puesto activo? (uno que se está borrando ya está inactivo)."""
+    return db.puestos.count_documents({"eleccion": eleccion, "activo": {"$ne": False}, "_id": {"$ne": puesto_id}},
+                                      limit=1) > 0
+
+
 @r.patch("/puestos/{puesto_id}")
 def editar_puesto(puesto_id: int, body: PuestoIn, db: Database = Depends(obtener_db),
                   quien: Quien = Depends(requiere("puestos.gestionar"))):
@@ -436,6 +447,12 @@ def editar_puesto(puesto_id: int, body: PuestoIn, db: Database = Depends(obtener
     if antes is None:
         raise HTTPException(404, "No existe")
     datos = body.model_dump(exclude_unset=True)
+    # El último puesto activo de la elección vigente no se desactiva ni se pasa a otra elección
+    vigente = modelo.leer_ajustes(db)["eleccion_vigente"]
+    if (antes.get("eleccion") == vigente and antes.get("activo") is not False
+            and (datos.get("activo") is False or datos.get("eleccion") not in (None, vigente))
+            and not _otro_activo(db, vigente, puesto_id)):
+        raise HTTPException(409, UNICO_PUESTO)
     if "lugar_id" in datos:
         _validar_lugar(db, datos["lugar_id"])
     if "nombre" in datos and datos["nombre"]:
@@ -496,40 +513,62 @@ def _etapas_soltar(puesto: dict) -> list[dict]:
 @r.delete("/puestos/{puesto_id}")
 def borrar_puesto(puesto_id: int, reasignar_a: int | None = None, soltar: int = 0, db: Database = Depends(obtener_db),
                   quien: Quien = Depends(requiere("puestos.gestionar"))):
-    """Borra un puesto. Las fichas que lo tienen (todas: también las unidas o suprimidas, que guardan la referencia)
-    pasan a otro puesto de la misma elección (`reasignar_a`) o quedan sin puesto, con su nombre como texto y «por
-    confirmar» (`soltar=1`). Sin una de las dos, si hay fichas, 409 con cuántas. El único puesto de la elección vigente
-    no se borra (sin puestos, nada se reconocería)."""
+    """Borra un puesto. Las fichas que lo tienen pasan a otro puesto de la misma elección (`reasignar_a`) o quedan sin
+    puesto, con su nombre como texto y «por confirmar» (`soltar=1`). Sin una de las dos, si hay fichas vigentes, 409
+    con cuántas; las unidas o suprimidas, que guardan la referencia, se sueltan sin preguntar. El último puesto activo
+    de la elección vigente no se borra (sin puestos, nada se reconocería). Toma el turno de la importación, que usa el
+    catálogo que leyó al empezar: con una importación en curso, 409 `importando`."""
     p = db.puestos.find_one({"_id": puesto_id})
     if p is None:
         raise HTTPException(404, "No existe")
     vigente = modelo.leer_ajustes(db)["eleccion_vigente"]
-    if p.get("eleccion") == vigente and db.puestos.count_documents({"eleccion": vigente}) <= 1:
-        raise HTTPException(409, {"mensaje": "Es el único puesto de la elección vigente: cree otro antes de borrarlo",
-                                  "codigo": "unico_puesto"})
+    ultimo = p.get("eleccion") == vigente and p.get("activo") is not False  # cuenta en la regla del único activo
+    if ultimo and not _otro_activo(db, vigente, puesto_id):
+        raise HTTPException(409, UNICO_PUESTO)
     filtro = {"votacion.puesto_id": puesto_id}
     destino = None
     if reasignar_a is not None:
-        destino = db.puestos.find_one({"_id": reasignar_a})
+        destino = db.puestos.find_one({"_id": reasignar_a, "borrando": {"$ne": True}})
         if destino is None or reasignar_a == puesto_id or destino.get("eleccion") != p.get("eleccion"):
             raise HTTPException(422, "Elija otro puesto de la misma elección")
-    ids = db.personas.distinct("_id", filtro)
-    if ids and destino is None and not soltar:
-        n = len(ids)
+    n = db.personas.count_documents({**filtro, **bd.ACTIVA})
+    if n and destino is None and not soltar:
         raise HTTPException(409, {"mensaje": f"Hay {n} {'habitante' if n == 1 else 'habitantes'} con este puesto: "
                                              "elija si pasan a otro puesto o quedan sin puesto",
                                   "codigo": "puesto_con_personas", "personas": n})
-    etapas = _etapas_reasignar(destino) if destino else _etapas_soltar(p)
-    # Las que quedarán con la mesa «por confirmar» (mayor que las mesas del destino), antes de moverlas
-    mesa_fuera = db.personas.count_documents(
-        {**filtro, "votacion.mesa": {"$gt": destino.get("mesas") or modelo.MESAS_SIN_CATALOGO}}) if destino and ids else 0
-    if ids:
-        db.personas.update_many(filtro, etapas)
-    db.puestos.delete_one({"_id": puesto_id})
-    # Una ficha que tomó el puesto mientras tanto corre la misma suerte: ninguna queda apuntando a un puesto borrado
-    tarde = db.personas.distinct("_id", filtro)
-    if tarde:
-        db.personas.update_many(filtro, etapas)
+    dueño = uuid.uuid4().hex
+    if not bd.tomar_turno(db, "importando", dueño, 2):
+        raise HTTPException(409, {"mensaje": "Hay una importación o una unión en lote en curso. Intente de nuevo "
+                                             "cuando termine.", "codigo": "importando"})
+    try:
+        # Primero se marca (inactivo y `borrando`): deja de reconocerse, de elegirse en una ficha y de servir de destino
+        if db.puestos.update_one({"_id": puesto_id}, {"$set": {"activo": False, "borrando": True}}).matched_count == 0:
+            raise HTTPException(404, "No existe")
+        # Con la marca puesta se vuelve a mirar, por otro borrado a la vez: si ya no queda otro puesto activo o el
+        # destino se está borrando, se quita la marca y no se borra
+        choque = None
+        if ultimo and not _otro_activo(db, vigente, puesto_id):
+            choque = HTTPException(409, UNICO_PUESTO)
+        elif destino and not db.puestos.count_documents({"_id": destino["_id"], "borrando": {"$ne": True}}, limit=1):
+            choque = HTTPException(422, "Elija otro puesto de la misma elección")
+        if choque:
+            db.puestos.update_one({"_id": puesto_id}, {"$set": {"activo": p.get("activo") is not False},
+                                                       "$unset": {"borrando": ""}})
+            raise choque
+        etapas = _etapas_reasignar(destino) if destino else _etapas_soltar(p)
+        ids = db.personas.distinct("_id", filtro)
+        # Las que quedarán con la mesa «por confirmar» (mayor que las mesas del destino), antes de moverlas
+        mesa_fuera = db.personas.count_documents(
+            {**filtro, "votacion.mesa": {"$gt": destino.get("mesas") or modelo.MESAS_SIN_CATALOGO}}) if destino and ids else 0
+        if ids:
+            db.personas.update_many(filtro, etapas)
+        db.puestos.delete_one({"_id": puesto_id})
+        # Una ficha que tomó el puesto mientras tanto corre la misma suerte: ninguna queda apuntando a un puesto borrado
+        tarde = db.personas.distinct("_id", filtro)
+        if tarde:
+            db.personas.update_many(filtro, etapas)
+    finally:
+        bd.soltar_turno(db, "importando", dueño)
     ids = [*ids, *tarde]
     if ids:
         bd.recalcular_completitud(db, ids)  # sin puesto del catálogo, o sin mesa válida, cuenta menos
