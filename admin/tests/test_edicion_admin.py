@@ -8,7 +8,8 @@
 * Corrigen los dígitos de un número (los dos números en el cuerpo, nunca en la ruta): el correcto toma su lugar y el
   mal escrito queda retirado (una importación no lo reactiva). El formato se sigue validando.
 * Corrigen y vacían los valores de un campo propio inactivo; registran un dato sensible sin una autorización por
-  categoría (con los sensibles activos) y lo borran siempre. Un «No autoriza» los borra y ya no se registran.
+  categoría (con los sensibles activos) y lo borran siempre. Un «No autoriza» los borra y, mientras la ficha siga en
+  «no», no se registran. A un menor de edad no se le registran, y si la ficha pasa a ser de un menor se borran.
 * Eliminan sin bloquear (registro errado o de prueba): se borra lo mismo que en la supresión, sin huellas.
 
 P y C siguen con sus reglas. Solo datos inventados."""
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import ayudas_agente as aa
 import pytest
+from app import db as bd
 from app import modelo
 from app.agente.herramientas import personas as hp
 from app.agente.herramientas.base import ErrorHerramienta
@@ -329,8 +331,8 @@ def test_a_y_k_registran_y_borran_datos_sensibles_sin_autorizacion_por_categoria
 
 
 def test_no_autoriza_borra_los_sensibles_y_ya_no_se_registran(sesion, como):
-    """Un «No autoriza» explícito sigue borrando los datos sensibles; después nadie le registra uno nuevo (P ni siquiera
-    edita su ficha) hasta un «Sí autoriza» nuevo."""
+    """Un «No autoriza» explícito sigue borrando los datos sensibles; mientras la ficha siga en «no», nadie le registra
+    uno nuevo (P ni siquiera edita su ficha): hace falta un «Sí autoriza» nuevo o que A corrija a «Pendiente» (abajo)."""
     db = sesion.app.state.db
     pid = persona(db, nombre="EUSEBIA INVENTADA NO AUTORIZA", tipo_documento="CC")
     db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
@@ -394,6 +396,43 @@ def test_a_un_menor_no_se_le_registran_datos_sensibles(sesion, como):
     assert r.status_code == 422 and "menor de edad" in r.json()["detail"]
     assert not (db.personas.find_one({"_id": adulta}).get("sensibles") or {})
     assert sesion.patch(f"/api/personas/{adulta}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 200
+
+
+def test_la_ficha_que_pasa_a_ser_de_un_menor_pierde_sus_sensibles(sesion, como):
+    """Los datos se registraron cuando la ficha no decía la edad; si después llega una edad, una fecha o una TI de menor
+    (una edición de P, una importación, una unión de fichas), los datos sensibles se borran, como con un «no». La
+    auditoría anota el cambio, nunca los valores."""
+    db = sesion.app.state.db
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    p = como("planillero")
+    # Edición: P registra el dato y después pone una fecha de menor en otra petición
+    pid = persona(db, nombre="AURELIANA INVENTADA SIN EDAD", tipo_documento="CC")
+    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 200
+    r = p.patch(f"/api/personas/{pid}", json={"fecha_nacimiento": "2016-03-01"})
+    assert r.status_code == 200, r.text
+    assert r.json()["menor"] is True and r.json()["sensibles_registrados"] == []
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {}
+    a = db.auditoria.find_one({"accion": "editar", "entidad_id": pid, "uid": p.uid}, sort=[("_id", -1)])
+    assert "Raizal" not in json.dumps(a, default=str, ensure_ascii=False)
+    assert json.loads(a["detalle"])["sensibles"] == "(oculto)"  # se anota que cambiaron, sin valores
+    # Una ficha de adulto con datos: editar otra cosa no los toca
+    adulta = persona(db, nombre="BALBINA INVENTADA ADULTA", tipo_documento="CC", edad=40, sensibles={"victima": "Sí"})
+    assert sesion.patch(f"/api/personas/{adulta}", json={"observaciones": "Inventada"}).status_code == 200
+    assert db.personas.find_one({"_id": adulta})["sensibles"] == {"victima": "Sí"}
+    # Lo derivado (importación, calidad, migraciones): una edad de menor que llega por fuera de la edición
+    otra = persona(db, nombre="CRESCENCIA INVENTADA IMPORTADA", tipo_documento="CC", sensibles={"victima": "Sí"})
+    bd.derivar(db, [otra])
+    assert db.personas.find_one({"_id": otra})["sensibles"] == {"victima": "Sí"}
+    db.personas.update_one({"_id": otra}, {"$set": {"edad": 11}})
+    bd.derivar(db, [otra])
+    assert db.personas.find_one({"_id": otra})["sensibles"] == {}
+    # Unión de fichas: la del adulto sin edad con datos y la de la misma persona con TI
+    con_datos = persona(db, nombre="DAMIANA INVENTADA UNIDA", tipo_documento="CC", sensibles={"discapacidad": "Visual"})
+    con_ti = persona(db, nombre="DAMIANA INVENTADA UNIDA", tipo_documento="TI")
+    r = sesion.post(f"/api/personas/{con_ti}/fusionar", json={"con_id": con_datos})
+    assert r.status_code == 200, r.text
+    destino = con_ti if db.personas.find_one({"_id": con_ti}).get("fusionada_en") is None else con_datos
+    assert not any((db.personas.find_one({"_id": destino}).get("sensibles") or {}).values())
 
 
 # ───────────────────────────── Eliminar ─────────────────────────────

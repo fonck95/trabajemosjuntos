@@ -683,6 +683,10 @@ def derivar(db: Database, ids: Iterable[int], reconciliar: bool = True) -> None:
                 nuevo.update(sensibles={}, sensibles_autorizados=[])
                 if p.get("consentimiento") != "no":
                     dejaron.append(p["_id"])
+        # La ficha de un menor de edad no guarda datos sensibles (Ley 1581, art. 7): se borran como con un «no», también
+        # cuando la edad, la fecha o la TI llegan después (una importación, una unión de fichas)
+        if any(v not in (None, "") for v in (p.get("sensibles") or {}).values()) and modelo.es_menor({**p, **nuevo}):
+            nuevo["sensibles"] = {}
         nuevo["nombre_fon"] = modelo.claves_foneticas(p.get("nombre"))
         nuevo["completitud"] = completitud({**p, **nuevo}, necesidades)
         cambios = {k: v for k, v in nuevo.items() if p.get(k) != v}

@@ -1218,7 +1218,7 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     # autorización por categoría (todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo
     # aceptan antes de registrarse). Mientras la ficha diga «no» (o «revocada») no recibe datos sensibles: su «no» los
     # borró; si A corrige la autorización a «pendiente», cuenta como las demás, igual que en el resto del sistema. A
-    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol. Borrar un valor (null) es de A y K, que
+    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol (y los que tenía se borran, abajo). Borrar un valor (null) es de A y K, que
     # lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo. P no vacía un dato,
     # como en los demás campos
     if body.sensibles is not None:
@@ -1252,6 +1252,13 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             etapas_extra.append({"$unset": [f"sensibles.{c}" for c in quitar_s]})
         if poner_s or quitar_s:
             diff["sensibles"] = {"categorias": sorted([*poner_s, *quitar_s]), "valores": "(oculto)"}
+    # La ficha que queda de un menor de edad no guarda datos sensibles: se borran, como con un «no» (también los que
+    # ya tenía), aunque la edad, la fecha o la TI lleguen en esta petición y los datos se hayan registrado antes
+    guardados = sorted(c for c, v in (antes.get("sensibles") or {}).items() if v not in (None, ""))
+    if guardados and modelo.es_menor(despues):
+        etapas_extra.append({"$set": {"sensibles": _lit({})}})
+        diff["sensibles"] = {"categorias": sorted({*guardados, *(diff.get("sensibles") or {}).get("categorias", [])}),
+                             "valores": "(oculto)"}
     # Autorización por PATCH (crea un evento con las reglas de 1.6)
     evento = None
     if "consentimiento" in datos and datos["consentimiento"] is not None:
