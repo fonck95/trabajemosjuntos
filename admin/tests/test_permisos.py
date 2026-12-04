@@ -65,6 +65,7 @@ NUEVAS = [
     ("POST", "/api/usuarios/{}/clave", {"usuarios.gestionar"}, "G2"),
     ("DELETE", "/api/usuarios/{}/sesiones", {"usuarios.gestionar"}, "G2"),
     ("DELETE", "/api/usuarios/{}/bloqueo", {"usuarios.gestionar"}, "G2"),
+    ("DELETE", "/api/usuarios/{}", {"usuarios.eliminar"}, "G2"),  # eliminar un usuario: solo A (ni K)
     ("GET", "/api/usuarios/indicadores", {"usuarios.gestionar"}, "G2"),
     ("GET", "/api/usuarios/{}/indicadores", {"usuarios.gestionar"}, "G2"),
     ("GET", "/api/usuarios/avance", {"usuarios.gestionar"}, "G2"),

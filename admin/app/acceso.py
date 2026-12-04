@@ -3,8 +3,8 @@ frecuencia e idempotencia.
 
 * Cuatro roles: el administrador (A, la credencial de `.env`, uid 0, que no vive en `usuarios`), el coordinador (K),
   el planillero (P) y el consultor (C). K tiene todos los permisos de A salvo `SOLO_ADMIN` (gestionar coordinadores,
-  cambiar roles, cambiar los ajustes que son permisos, descargar datos de personas y conectar el asistente con la
-  cuenta de Mnemo del administrador); lo que es de A en el manejo de datos se comprueba con
+  cambiar roles, cambiar los ajustes que son permisos, descargar datos de personas, conectar el asistente con la
+  cuenta de Mnemo del administrador y eliminar usuarios); lo que es de A en el manejo de datos se comprueba con
   `quien.puede(...)` o `quien.administra`, nunca con el rol. Denegar por defecto: un rol desconocido no tiene permisos
   y una sesión con un rol inválido no vale.
 * `requiere(*permisos)` es la dependencia de cada ruta de la API: valida la sesión y el CSRF, arma el `Quien`,
@@ -52,9 +52,11 @@ ROLES = {"admin", "coordinador", "planillero", "consultor"}
 # coordinador, cambia el rol de un usuario y cambia los ajustes que son permisos o límites de acceso. Adenda 2: toda
 # descarga con datos de personas (exportar.xlsx y asistentes.csv) es solo de A; los demás consultan en pantalla.
 # `agente.conectar` (conectar o desconectar el panel con la cuenta de Mnemo, `api/agente_mnemo.py`): la conexión es
-# la cuenta de Mnemo del administrador, con sus modelos y sus créditos; `requiere("admin")` no basta, deja pasar a K
+# la cuenta de Mnemo del administrador, con sus modelos y sus créditos; `requiere("admin")` no basta, deja pasar a K.
+# `usuarios.eliminar`: eliminar un usuario (DELETE /api/usuarios/{uid}, app/api/usuarios.py) también es solo de A
 SOLO_ADMIN = frozenset({"usuarios.coordinadores", "usuarios.roles", "permisos.modificar", "exportar",
-                        "agente.conectar"})
+                        "agente.conectar",
+                        "usuarios.eliminar"})
 ROLES_CAMPO = ("planillero", "consultor")  # con alcance, presupuesto diario y límite de frecuencia
 # `agente.usar` (el asistente, docs/agente.md) es necesario pero no basta: el rol también tiene que estar habilitado
 # en Ajustes (`agente.roles`), y planilleros y consultores no lo están por defecto. Así encenderlo para ellos es un
