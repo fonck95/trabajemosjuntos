@@ -179,10 +179,12 @@ ETIQUETAS_CAMPOS = {
 CAMPOS_FALTAN = ("cedula", "telefono", "sexo", "edad", "lugar", "puesto", "mesa", "direccion", "autorizacion")
 # Acciones canónicas de la auditoría que cuentan los indicadores (5.1)
 ACCIONES = ("crear", "editar", "telefono_agregar", "telefono_estado", "telefono_principal", "telefono_retirar",
-            "autorizacion", "ubicar", "asistencia", "acercamiento", "actualizacion_atendida", "situacion", "no_disponible")
+            "telefono_corregir", "quitar_cedula_anterior", "autorizacion", "ubicar", "asistencia", "acercamiento",
+            "actualizacion_atendida", "situacion", "no_disponible")
 # Las que cuentan como «actualizadas» (no la asistencia ni el acercamiento)
 ACCIONES_EDICION = ("editar", "telefono_agregar", "telefono_estado", "telefono_principal", "telefono_retirar",
-                    "autorizacion", "ubicar", "situacion", "no_disponible", "actualizacion_atendida")
+                    "telefono_corregir", "quitar_cedula_anterior", "autorizacion", "ubicar", "situacion",
+                    "no_disponible", "actualizacion_atendida")
 
 # ───────────────────────────── Ajustes (1.8) ─────────────────────────────
 

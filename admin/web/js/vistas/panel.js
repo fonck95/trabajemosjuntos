@@ -18,6 +18,7 @@ const ACCIONES = {
   cruce_automatico: 'cruzó por nombre a', exportar: 'exportó la base', rechazar_coincidencia: 'descartó coincidencia de',
   suprimir: 'suprimió', georreferenciar: 'recalculó ubicaciones', telefono_agregar: 'agregó un número a',
   telefono_estado: 'marcó un número de', telefono_principal: 'cambió el número principal de', telefono_retirar: 'retiró un número de',
+  telefono_corregir: 'corrigió un número de', quitar_cedula_anterior: 'quitó una cédula anterior de',
   autorizacion: 'registró la autorización de', acercamiento: 'registró un acercamiento con', anular_acercamiento: 'anuló un acercamiento con',
   actualizacion_atendida: 'actualizó los datos pendientes de', situacion: 'reportó la situación de', no_disponible: 'marcó un dato no disponible de',
   reportar_duplicado: 'reportó un duplicado de', solicitud_crear: 'registró una solicitud de', solicitud_editar: 'respondió una solicitud de',

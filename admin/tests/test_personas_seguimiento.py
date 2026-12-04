@@ -88,10 +88,16 @@ def test_votacion_desde_el_panel(sesion, como):
     assert (v["puesto_id"], v["mesa"], v["mesa_texto"], v["fuente"], v["estado"]) == (903, 2, "Mesa # 2", "panel", "sin_verificar")
     assert f["puesto_votacion"] == "ESCUELA INVENTADA LAS GARZAS" and f["mesa"] == "Mesa # 2"
     assert v["eleccion"] == "2026-presidencial" and v["estado_efectivo"] == "sin_verificar"
-    # Mesa fuera de rango: no se guarda como número y queda por confirmar; el anterior va a alternos
+    # P: una mesa fuera de rango no se guarda como número y queda por confirmar; el anterior va a alternos
     f = p.patch(f"/api/personas/{pid}", json={"puesto_id": 904, "mesa": 9}).json()
     assert f["votacion"]["mesa"] is None and f["votacion"]["estado"] == "por_confirmar" and f["votacion"]["mesa_texto"] == "9"
     assert any(a["campo"] == "votacion" and a["valor"]["puesto_id"] == 903 for a in f["alternos"])
+    # A (y K) sí guardan la mesa que digan como número, de 1 a 999, aunque el puesto tenga menos (el catálogo puede
+    # no estar al día): no queda por confirmar. Más de 999 sí
+    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 9}).json()
+    assert (f["votacion"]["puesto_id"], f["votacion"]["mesa"], f["votacion"]["estado"]) == (904, 9, "sin_verificar")
+    f = sesion.patch(f"/api/personas/{pid}", json={"mesa": 1000}).json()
+    assert f["votacion"]["mesa"] is None and f["votacion"]["estado"] == "por_confirmar"
     # P no vacía el puesto; verificado con el titular
     assert p.patch(f"/api/personas/{pid}", json={"puesto_id": None}).status_code == 422
     f = p.patch(f"/api/personas/{pid}", json={"mesa": 3, "votacion_verificada": True}).json()

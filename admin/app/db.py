@@ -1277,9 +1277,11 @@ def vaciar_planillas(db: Database, ids: Iterable[int], huellas: Iterable[str]) -
     return tocadas
 
 
-def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None) -> list[int]:
+def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None, bloquear: bool = True) -> list[int]:
     """Borra los datos personales de la ficha y de todas las unidas con ella, limpia su rastro en la auditoría y en lo
-    ligado (2.6) y deja las huellas (HMAC, sin datos en claro) para que una importación no la vuelva a crear."""
+    ligado (2.6) y deja las huellas (HMAC, sin datos en claro) para que una importación no la vuelva a crear. Con
+    `bloquear=False` (eliminar un registro errado o de prueba) borra lo mismo pero no deja huellas: la persona se puede
+    volver a registrar o importar. Las filas de planillas se vacían solo por la ficha, no por las huellas."""
     ids = grupo_fusion(db, pid)
     pares: set[tuple[str, Any]] = set()
     cedulas: set[str] = set()
@@ -1294,7 +1296,7 @@ def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None) -> list[
                 *(x for t in tramites for x in (t.get("telefono") or "").split(";"))]
         pares.update(pares_identidad(nombres, fichas, tels))
     pares.update(("cedula", c) for c in cedulas)
-    huellas = registrar_huellas(db, pares)
+    huellas = registrar_huellas(db, pares) if bloquear else set()
     for i in ids:
         db.personas.replace_one({"_id": i}, {**persona_vacia(), "_id": i, "nombre": "SUPRIMIDO", "nombre_norm": "",
                                              "eliminado": True, "actualizado_en": ahora()})
@@ -1303,5 +1305,5 @@ def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None) -> list[
     # La traza de reuniones también: con ella se sabría en qué reuniones estuvo la persona suprimida
     db.auditoria.update_many({"entidad": "persona", "entidad_id": {"$in": ids}},
                              {"$set": {"detalle": None}, "$unset": {"reuniones": ""}})
-    auditar(db, quien, "suprimir", "persona", pid, {"fichas": len(ids)}, ip)
+    auditar(db, quien, "suprimir", "persona", pid, {"fichas": len(ids), "bloquear": bool(bloquear)}, ip)
     return ids
