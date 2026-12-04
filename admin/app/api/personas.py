@@ -1218,11 +1218,14 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     # autorización por categoría (todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo
     # aceptan antes de registrarse). Mientras la ficha diga «no» (o «revocada») no recibe datos sensibles: su «no» los
     # borró; si A corrige la autorización a «pendiente», cuenta como las demás, igual que en el resto del sistema. A
-    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol (y los que tenía se borran, abajo). Borrar un valor (null) es de A y K, que
+    # un menor de edad no se le registran (Ley 1581, art. 7), por ningún rol: se mira la ficha como queda. Los que ya
+    # tenía no se borran solos (una TI o una edad mal escrita no debe borrar nada): la ficha avisa y A o K deciden. Borrar un valor (null) es de A y K, que
     # lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo. P no vacía un dato,
     # como en los demás campos
     if body.sensibles is not None:
         solo_borrar = adm and all(_vacio(v) for v in body.sensibles.values())
+        # El nacimiento recalculado: si la petición vacía la edad y la fecha, el nac_aprox guardado ya no cuenta
+        menor = modelo.es_menor({**despues, **modelo.calcular_nac(despues)})
         if not modelo.leer_ajustes(db).get("sensibles_activos") and not solo_borrar:
             raise HTTPException(422, "Los datos sensibles están desactivados")
         actual_s = antes.get("sensibles") or {}
@@ -1237,7 +1240,7 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             if not _vacio(v) and antes.get("consentimiento") == "no":
                 raise HTTPException(422, "Esta persona no autorizó el tratamiento de sus datos: sus datos sensibles "
                                          "no se registran")
-            if not _vacio(v) and (modelo.es_menor(antes) or modelo.es_menor(despues)):
+            if not _vacio(v) and menor:
                 raise HTTPException(422, "Los datos sensibles de un menor de edad no se registran")
             if _vacio(v):
                 quitar_s.append(c)
@@ -1252,13 +1255,6 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             etapas_extra.append({"$unset": [f"sensibles.{c}" for c in quitar_s]})
         if poner_s or quitar_s:
             diff["sensibles"] = {"categorias": sorted([*poner_s, *quitar_s]), "valores": "(oculto)"}
-    # La ficha que queda de un menor de edad no guarda datos sensibles: se borran, como con un «no» (también los que
-    # ya tenía), aunque la edad, la fecha o la TI lleguen en esta petición y los datos se hayan registrado antes
-    guardados = sorted(c for c, v in (antes.get("sensibles") or {}).items() if v not in (None, ""))
-    if guardados and modelo.es_menor(despues):
-        etapas_extra.append({"$set": {"sensibles": _lit({})}})
-        diff["sensibles"] = {"categorias": sorted({*guardados, *(diff.get("sensibles") or {}).get("categorias", [])}),
-                             "valores": "(oculto)"}
     # Autorización por PATCH (crea un evento con las reglas de 1.6)
     evento = None
     if "consentimiento" in datos and datos["consentimiento"] is not None:

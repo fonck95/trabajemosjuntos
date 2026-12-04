@@ -490,7 +490,7 @@ export async function vistaFicha(el, { params, ir }) {
     const poner = activos && !noAutorizo && !p.menor;
     const registrados = p.sensibles_registrados || [];
     return html`<details class="bloque" data-bloque="sensibles"><summary>Datos sensibles</summary>
-      <p class="sec">${!activos ? 'Desactivados: solo puede ver o borrar los guardados.' : noAutorizo ? 'No autorizó el tratamiento de sus datos: no se registran datos sensibles.' : p.menor ? 'Es menor de edad: no se registran datos sensibles.' : 'Los valores no se muestran en la ficha.'}</p>
+      <p class="sec">${!activos ? 'Desactivados: solo puede ver o borrar los guardados.' : noAutorizo ? 'No autorizó el tratamiento de sus datos: no se registran datos sensibles.' : p.menor ? `Es menor de edad: no se registran datos sensibles.${adm && registrados.length ? ' Si la edad es correcta, borre los que tiene guardados.' : ''}` : 'Los valores no se muestran en la ficha.'}</p>
       <div class="form">${Object.entries(SENSIBLES).filter(([k]) => activos || registrados.includes(k)).map(([k, s]) => {
         const borrar = adm && registrados.includes(k);
         return html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>

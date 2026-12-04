@@ -310,7 +310,7 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
 @pytest.mark.parametrize("rol,permisos,editables", CASOS, ids=[c[0] for c in CASOS])
 def test_a_un_menor_no_se_le_eligen_datos_sensibles(panel_sin_base, tmp_path, rol, permisos, editables):
     """La ficha de un menor de edad no ofrece valores sensibles a nadie (Ley 1581, art. 7); A y K siguen pudiendo
-    borrar el que ya estaba guardado."""
+    borrar el que ya estaba guardado, y la ficha se lo dice."""
     v = _correr(panel_sin_base, tmp_path, rol, permisos, editables, "0", menor="1")
     assert v["errores"] == []
     borrar = ["-"] if rol != "planillero" else []
@@ -318,3 +318,5 @@ def test_a_un_menor_no_se_le_eligen_datos_sensibles(panel_sin_base, tmp_path, ro
                          ["sens_discapacidad", True, [""]],
                          ["sens_victima", True, [""]]]
     assert "menor de edad" in v["nota_sensibles"]
+    # A y K, que pueden borrar el dato guardado, leen qué hacer con él
+    assert ("borre los que tiene guardados" in v["nota_sensibles"]) is (rol != "planillero")

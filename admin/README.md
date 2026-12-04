@@ -255,8 +255,9 @@ y compromiso). Con él, quien edita la ficha (A, K y P) elige el valor de cualqu
 categoría: todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo aceptan en un paso
 previo. Un «No autoriza» borra los datos sensibles, y mientras la ficha siga en «No autoriza» no se registran (si el
 administrador corrige la autorización a «Pendiente», vuelven a registrarse). A un menor de edad no se le registran
-datos sensibles; si una ficha pasa a ser de un menor (por la edad, la fecha de nacimiento, una tarjeta de identidad o
-una unión de fichas), los que tenía se borran. Borrar un valor es de A y K, también con el ajuste apagado. Los valores no salen en la ficha: A y K los ven con «Ver valores», que queda auditado
+datos sensibles. Si una ficha que ya los tiene resulta ser de un menor (por la edad, la fecha de nacimiento, una tarjeta
+de identidad o una unión de fichas), no se borran solos, para que un error de digitación no borre nada: la ficha lo
+avisa y el administrador los borra si la edad es correcta. Borrar un valor es de A y K, también con el ajuste apagado. Los valores no salen en la ficha: A y K los ven con «Ver valores», que queda auditado
 sin los valores.
 
 El **asistente** le manda al modelo, que corre fuera del panel (en Mnemo y el proveedor de modelos de esa cuenta, o en
