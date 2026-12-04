@@ -4,10 +4,12 @@ Railway).
 * La tabla de puestos dice cuántos habitantes tiene cada uno (con enlace a Habitantes filtrado por ese puesto).
 * «Borrar» un puesto con habitantes abre un solo diálogo: «Pasarlos a otro puesto» (los otros puestos de la elección)
   o «Dejarlos sin puesto (por confirmar)»; el botón lo confirma y manda DELETE con `reasignar_a`. Un puesto sin
-  habitantes solo pregunta y va con `soltar=1`.
+  habitantes solo pregunta y manda DELETE sin más; si alguien lo tomó con el diálogo abierto, el 409 lo vuelve a abrir
+  con las dos opciones.
 * «Editar» deja cambiar el código; bajar las mesas avisa cuántos habitantes quedaron con una mesa mayor.
 * La ficha de alguien con un puesto que no está en el catálogo (de otra elección) lo muestra elegido con «(fuera del
-  catálogo)»; un puesto inactivo dice «(inactivo)» al administrador.
+  catálogo)»; un puesto inactivo dice «(inactivo)» al administrador. Guardar solo la mesa (mayor que las del puesto)
+  la manda con `mesa_libre` y la votación sigue en su elección, «por confirmar».
 * En el celular: sin desborde, el diálogo de borrar con objetivos de 44 px y la lista a 16 px.
 
 Sin errores de consola ni violaciones de la CSP. Solo puestos y personas inventados. Se salta si no hay Node con
@@ -44,6 +46,7 @@ const salida = { errores: [], csp: [], borrados: [], parches: [] };
     page.on('request', (r) => {
       if (r.method() === 'DELETE' && r.url().includes('/api/puestos/')) salida.borrados.push(r.url().split('/api/')[1]);
       if (r.method() === 'PATCH' && r.url().includes('/api/puestos/')) salida.parches.push(JSON.parse(r.postData()));
+      if (r.method() === 'PATCH' && r.url().includes(`/api/personas/${datos.fuera}`)) salida.ficha_cuerpo = JSON.parse(r.postData());
     });
     await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
     await page.fill('#f-login [name=usuario]', usuario);
@@ -103,6 +106,33 @@ const salida = { errores: [], csp: [], borrados: [], parches: [] };
   ]);
   await page.waitForFunction((id) => !document.querySelector(`[data-fila-puesto="${id}"]`), datos.vacio, espera);
 
+  // ── Uno sin habitantes que alguien toma con el diálogo abierto: el 409 vuelve a abrirlo con las dos opciones ──
+  await page.click(`[data-borrar-puesto="${datos.tomado}"]`);
+  await page.waitForSelector('#borrar-puesto-si', espera);
+  salida.toma = await page.evaluate(async ([base, pid, puesto]) => {
+    const yo = await (await fetch(base + '/api/yo', { credentials: 'same-origin' })).json();
+    const r = await fetch(base + `/api/personas/${pid}`, { method: 'PATCH', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': yo.csrf }, body: JSON.stringify({ puesto_id: puesto }) });
+    return r.status;
+  }, [base, datos.tardio, datos.tomado]);
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes(`/api/puestos/${datos.tomado}`) && r.request().method() === 'DELETE', espera),
+    page.click('#borrar-puesto-si'),
+  ]);
+  await page.waitForSelector('#f-borrar-puesto', espera);
+  salida.dialogoTomado = await page.evaluate(() => {
+    const d = document.querySelector('#f-borrar-puesto').closest('dialog');
+    return { abiertos: document.querySelectorAll('dialog[open]').length, texto: window.limpio(d.querySelector('#f-borrar-puesto p').textContent),
+      radios: [...d.querySelectorAll('input[name=destino]')].map((r) => r.value) };
+  });
+  await page.check('#f-borrar-puesto input[value=soltar]');
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes(`/api/puestos/${datos.tomado}`) && r.request().method() === 'DELETE', espera),
+    page.click('#borrar-puesto-si'),
+  ]);
+  await page.waitForFunction((id) => !document.querySelector(`[data-fila-puesto="${id}"]`) && !document.querySelector('dialog[open]'), datos.tomado, espera);
+  salida.avisoTomado = await page.evaluate(() => window.limpio(document.querySelector('#avisos')?.textContent));
+
   // ── Editar: código y menos mesas, con el aviso de cuántos quedaron por encima ──
   await page.click(`[data-puesto="${datos.destino}"]`);
   await page.waitForSelector('#f-puesto', espera);
@@ -124,6 +154,15 @@ const salida = { errores: [], csp: [], borrados: [], parches: [] };
     return { valor: s.value, elegido: window.limpio(s.selectedOptions[0]?.textContent),
       inactivos: [...s.options].filter((o) => /\(inactivo\)/.test(o.textContent)).map((o) => o.value) };
   });
+  // Cambiar solo la mesa (mayor que las del puesto) y guardar
+  const vot = '#f-datos details[data-bloque=votacion]';
+  if (!await page.$eval(vot, (x) => x.open)) await page.click(`${vot} > summary`);
+  await page.fill('#f-datos [name=mesa]', '12');
+  const [guardada] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes(`/api/personas/${datos.fuera}`) && r.request().method() === 'PATCH', espera),
+    page.click('#f-datos button[type=submit]'),
+  ]);
+  salida.fichaEstado = guardada.status();
   salida.csp.push(...await page.evaluate(() => window.__csp));
   await ctx.close();
 
@@ -182,14 +221,16 @@ def test_puestos_en_ajustes_y_en_la_ficha(panel, cfg, tmp_path):
     vacio = _puesto(db, "77-03", "CASETA INVENTADA SIN NADIE", 2)
     inactivo = _puesto(db, "77-04", "SALON INVENTADO CERRADO", 2, activo=False)
     viejo = _puesto(db, "77-05", "PUESTO INVENTADO DE OTRA ELECCION", 8, eleccion="2022-congreso")
-    a, b, c = insertar_personas(db, [{"nombre": "ANA INVENTADA MESA CINCO", "consentimiento": "pendiente"},
-                                     {"nombre": "BETO INVENTADO MESA DOCE", "consentimiento": "pendiente"},
-                                     {"nombre": "CIRO INVENTADO DE OTRA ELECCION", "consentimiento": "pendiente"}])
+    tomado = _puesto(db, "77-06", "SALA INVENTADA TOMADA", 3)
+    a, b, c, tardio = insertar_personas(db, [{"nombre": "ANA INVENTADA MESA CINCO", "consentimiento": "pendiente"},
+                                             {"nombre": "BETO INVENTADO MESA DOCE", "consentimiento": "pendiente"},
+                                             {"nombre": "CIRO INVENTADO DE OTRA ELECCION", "consentimiento": "pendiente"},
+                                             {"nombre": "DORA INVENTADA TARDIA", "consentimiento": "pendiente"}])
     _vota(db, a, db.puestos.find_one({"_id": origen}), 5)
     _vota(db, b, db.puestos.find_one({"_id": origen}), 12)
     _vota(db, c, db.puestos.find_one({"_id": viejo}), 4)
     (tmp_path / "puestos.cjs").write_text(GUION, encoding="utf-8")
-    datos = {"origen": origen, "destino": destino, "vacio": vacio, "fuera": c}
+    datos = {"origen": origen, "destino": destino, "vacio": vacio, "fuera": c, "tomado": tomado, "tardio": tardio}
     r = subprocess.run(["node", str(tmp_path / "puestos.cjs"), base, cfg.usuario, cfg.clave, json.dumps(datos)],
                        capture_output=True, text=True, timeout=240)
     assert r.returncode == 0, (r.stdout[-3000:], r.stderr[-3000:])
@@ -209,14 +250,22 @@ def test_puestos_en_ajustes_y_en_la_ficha(panel, cfg, tmp_path):
     assert "77-02 · ESCUELA INVENTADA EL DESTINO" in d["opciones"] and "77-04 · SALON INVENTADO CERRADO (inactivo)" in d["opciones"]
     assert not any("77-01" in o or "77-05" in o for o in d["opciones"])
     assert s["listaOculta"] is True
-    assert s["borrados"][:2] == [f"puestos/{origen}?reasignar_a={destino}", f"puestos/{vacio}?soltar=1"]
+    assert s["borrados"] == [f"puestos/{origen}?reasignar_a={destino}", f"puestos/{vacio}", f"puestos/{tomado}",
+                             f"puestos/{tomado}?soltar=1"]
     assert "pasaron a ESCUELA INVENTADA EL DESTINO (1 con la mesa por confirmar)" in s["avisoBorrar"]
     assert s["despues"]["origen"] is None and s["despues"]["destino"]["habitantes"] == "2"
     pa, pb = db.personas.find_one({"_id": a}), db.personas.find_one({"_id": b})
     assert pa["votacion"]["puesto_id"] == pb["votacion"]["puesto_id"] == destino
     assert (pb["votacion"]["mesa"], pb["votacion"]["mesa_texto"], pb["votacion"]["estado"]) == (None, "12", "por_confirmar")
     assert s["dialogoVacio"] == {"form": False, "texto": "¿Borrar el puesto «CASETA INVENTADA SIN NADIE»?"}
-    assert db.puestos.count_documents({"_id": {"$in": [origen, vacio]}}) == 0
+    assert db.puestos.count_documents({"_id": {"$in": [origen, vacio, tomado]}}) == 0
+    # Tomado con el diálogo abierto: el servidor no lo suelta sin preguntar; el diálogo vuelve con cuántos y las opciones
+    assert s["toma"] == 200
+    assert s["dialogoTomado"] == {"abiertos": 1, "texto": "1 habitante tiene el puesto «SALA INVENTADA TOMADA».",
+                                  "radios": ["otro", "soltar"]}
+    assert "quedaron sin puesto" in s["avisoTomado"]
+    vt = db.personas.find_one({"_id": tardio})["votacion"]
+    assert (vt["puesto_id"], vt["puesto_texto"], vt["estado"]) == (None, "SALA INVENTADA TOMADA", "por_confirmar")
 
     # Editar: el código se cambia y bajar las mesas avisa, sin tocar la ficha
     assert s["codigoEditable"] == {"valor": "77-02", "deshabilitado": False}
@@ -229,6 +278,13 @@ def test_puestos_en_ajustes_y_en_la_ficha(panel, cfg, tmp_path):
     assert s["ficha"]["valor"] == str(viejo)
     assert s["ficha"]["elegido"] == "Puesto Inventado de Otra Eleccion (fuera del catálogo)"
     assert s["ficha"]["inactivos"] == [str(inactivo)]
+    # Guardar solo la mesa: va con el puesto guardado y `mesa_libre` (A la escribió a mano: 12 en un puesto de 8). La
+    # votación no pasa a la elección vigente: sigue en la del puesto, «por confirmar»
+    assert s["fichaEstado"] == 200
+    cuerpo = s["ficha_cuerpo"]
+    assert (cuerpo["puesto_id"], cuerpo["donde"], cuerpo["mesa"], cuerpo["mesa_libre"]) == (viejo, "yondo", "12", True)
+    vc = db.personas.find_one({"_id": c})["votacion"]
+    assert (vc["puesto_id"], vc["mesa"], vc["eleccion"], vc["estado"]) == (viejo, 12, "2022-congreso", "por_confirmar")
 
     # En el celular
     m = s["movil"]

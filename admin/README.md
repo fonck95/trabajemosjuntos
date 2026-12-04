@@ -170,12 +170,16 @@ mapa, en «Otros valores» y en los conflictos, y las semanas «2026-S46» de lo
   (dos puestos) y queda «por confirmar»; lo que viene de la base con cédula o de fichas viejas también, porque no se
   sabe de qué elección es. Para otra elección se cargan sus puestos y se cambia la elección vigente en **Ajustes**.
   Allí el administrador y los coordinadores ajustan el catálogo a la realidad: crean, editan y borran puestos y fijan
-  sus mesas (las mesas van de 1 al número del puesto; el formulario de cada habitante usa ese tope). Cambiar el nombre
-  lo cambia también en las fichas que tienen el puesto. Bajar las mesas no toca ninguna ficha: el aviso dice cuántos
-  habitantes quedaron con una mesa mayor. **Borrar** pide qué hacer con sus habitantes: pasarlos a otro puesto de la
-  misma elección (una mesa que no cabe en el nuevo queda escrita y «por confirmar») o dejarlos sin puesto (el nombre
-  queda escrito, «por confirmar»). El único puesto de la elección vigente no se borra. Una ficha con un puesto que ya
-  no está en el catálogo lo sigue mostrando, con «(fuera del catálogo)», y guardar otro dato no se lo quita.
+  sus mesas (las mesas van de 1 al número del puesto, y una mayor queda «por confirmar»; solo el administrador y los
+  coordinadores, cuando escriben la mesa a mano en el formulario de un habitante, la guardan de 1 a 999). Cambiar el
+  nombre lo cambia también en las fichas que tienen el puesto. Bajar las mesas no toca ninguna ficha: el aviso dice
+  cuántos habitantes quedaron con una mesa mayor. **Borrar** pide qué hacer con sus habitantes: pasarlos a otro puesto
+  de la misma elección (una mesa que no cabe en el nuevo queda escrita y «por confirmar») o dejarlos sin puesto (el
+  nombre queda escrito, «por confirmar»); si alguien toma el puesto mientras se confirma, vuelve a preguntar. El último
+  puesto activo de la elección vigente no se borra ni se desactiva, y mientras corre una importación no se borra
+  ninguno. Una ficha con un puesto que ya no está en el catálogo lo sigue mostrando, con «(fuera del catálogo)», y
+  guardar otro dato no se lo quita; si el puesto es de otra elección, la votación sigue en esa elección, «por
+  confirmar».
 
 ## Seguridad
 

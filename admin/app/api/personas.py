@@ -283,6 +283,9 @@ class PersonaIn(BaseModel):
     puesto_texto: str | None = Field(None, max_length=160)
     puesto_votacion: str | None = Field(None, max_length=160)  # el de siempre (A): se reconoce contra el catálogo
     mesa: str | int | None = Field(None)
+    # A y K al escribir la mesa a mano en un formulario: de 1 a 999 aunque el puesto tenga menos. Sin esta marca (el
+    # asistente, las planillas por foto) rige el tope del puesto y una mesa mayor queda «por confirmar»
+    mesa_libre: bool | None = None
     donde: Literal["yondo", "otro_municipio", "no_inscrito"] | None = None
     municipio: str | None = Field(None, max_length=80)
     votacion_verificada: bool | None = None
@@ -582,23 +585,27 @@ def _puestos(db: Database) -> list[dict]:
         list(db.puestos.find({"activo": {"$ne": False}}))
 
 
-MESA_MAX_ADMIN = 999  # la mesa más alta que guardan A y K como número (P: hasta las mesas del puesto)
+MESA_MAX_ADMIN = 999  # la mesa más alta que guardan A y K a mano (`mesa_libre`); si no, hasta las mesas del puesto
 
 
 def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "panel", completar: bool = False) -> dict:
     """Las claves de `votacion` que cambian (1.4), validadas contra el catálogo. {} si no hay nada de votación. Una
-    mesa fuera de las del puesto queda «por confirmar» (sin número), salvo para A y K: de 1 a 999 se guarda."""
+    mesa fuera de las del puesto queda «por confirmar» (sin número), salvo la que A y K escriben a mano
+    (`mesa_libre`): de 1 a 999 se guarda. Con un puesto de otra elección (el elegido o, si no se cambia el puesto, el
+    que ya tiene la ficha) la votación conserva esa elección y queda «por confirmar»."""
     if not any(k in datos for k in VOTACION_ENTRADA):
         return {}
     v: dict = {}
     puesto = None
+    cambia_puesto = any(k in datos for k in ("puesto_id", "puesto_texto", "puesto_votacion"))
     texto = datos.get("puesto_texto") if "puesto_texto" in datos else datos.get("puesto_votacion")
     if datos.get("puesto_id") is not None:
-        puesto = db.puestos.find_one({"_id": datos["puesto_id"]})
+        # Un puesto que se está borrando (`borrando`, app/api/ajustes.py) ya no se elige
+        puesto = db.puestos.find_one({"_id": datos["puesto_id"], "borrando": {"$ne": True}})
         if puesto is None:
             raise HTTPException(422, "El puesto no existe")
         v.update(puesto_id=puesto["_id"], puesto_nombre=puesto.get("nombre"), puesto_texto=None)
-    elif "puesto_id" in datos or "puesto_texto" in datos or "puesto_votacion" in datos:
+    elif cambia_puesto:
         if _vacio(texto):
             v.update(puesto_id=None, puesto_nombre=None, puesto_texto=None)
         else:
@@ -611,20 +618,21 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
                 v.update(puesto_id=None, puesto_nombre=None, puesto_texto=texto)
                 if ambiguo:
                     v["estado"] = "por_confirmar"
+    # El puesto que ya tiene la ficha: da el tope de la mesa (si no se eligió otro) y la elección (si no se cambia)
+    guardado = None
+    if puesto is None and datos.get("_pid") and ("mesa" in datos or not cambia_puesto):
+        actual = (db.personas.find_one({"_id": datos["_pid"]}, {"votacion.puesto_id": 1}) or {}).get("votacion")
+        if isinstance(actual, dict) and actual.get("puesto_id") is not None:
+            guardado = db.puestos.find_one({"_id": actual["puesto_id"]})
     if "mesa" in datos:
         bruto = datos["mesa"]
         if _vacio(bruto):
             v.update(mesa=None, mesa_texto=None)
         else:
             n = modelo.normalizar_mesa(bruto)
-            if puesto is None:
-                actual = (db.personas.find_one({"_id": datos.get("_pid")}, {"votacion.puesto_id": 1}) or {}).get("votacion") \
-                    if datos.get("_pid") else None
-                if isinstance(actual, dict) and actual.get("puesto_id") is not None:
-                    puesto = db.puestos.find_one({"_id": actual["puesto_id"]})
-            tope = (puesto or {}).get("mesas") or modelo.MESAS_SIN_CATALOGO
-            if getattr(quien, "administra", False):
-                tope = MESA_MAX_ADMIN  # A y K guardan la mesa que digan, aunque el catálogo tenga menos
+            tope = (puesto or guardado or {}).get("mesas") or modelo.MESAS_SIN_CATALOGO
+            if datos.get("mesa_libre") and getattr(quien, "administra", False):
+                tope = MESA_MAX_ADMIN  # A y K, a mano: la mesa que digan, aunque el catálogo tenga menos
             texto_mesa = str(bruto).strip() if isinstance(bruto, str) and not bruto.strip().isdigit() else None
             if n is None or not 1 <= n <= tope:
                 v.update(mesa=None, mesa_texto=str(bruto).strip(), estado="por_confirmar")
@@ -638,6 +646,12 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
         v["municipio"] = str(datos["municipio"]).strip() or None
     if not v and "votacion_verificada" not in datos:
         return {}
+    eleccion = modelo.leer_ajustes(db).get("eleccion_vigente")
+    efectivo = puesto if cambia_puesto else guardado
+    if efectivo is not None and efectivo.get("eleccion") != eleccion and datos.get("donde") in (None, "yondo"):
+        # Un puesto de otra elección (fuera del catálogo vigente) no pasa a la vigente: conserva la suya, por confirmar
+        eleccion = efectivo.get("eleccion")
+        v["estado"] = "por_confirmar"
     if "estado" not in v:
         if datos.get("votacion_verificada") is True:
             v["estado"] = "verificado"
@@ -647,8 +661,7 @@ def cambios_votacion(db: Database, datos: dict, quien: Quien, fuente: str = "pan
         v["fuente"] = "titular"
     else:
         v["fuente"] = fuente
-    v.update(eleccion=modelo.leer_ajustes(db).get("eleccion_vigente"), registrado_por=quien.uid,
-             registrado_en=bd.ahora())
+    v.update(eleccion=eleccion, registrado_por=quien.uid, registrado_en=bd.ahora())
     if "donde" not in v and (v.get("puesto_id") is not None or v.get("puesto_texto")):
         v["donde"] = "yondo"
     return v
@@ -1108,7 +1121,7 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                    or (k != "mesa" and (v_act.get("puesto_id") is not None or v_act.get("puesto_texto")
                                         or antes.get("puesto_votacion"))) for k in vacios):
                 raise HTTPException(422, "Pida la corrección al administrador: su rol no puede vaciar un dato")
-        v = cambios_votacion(db, {**dv, "_pid": pid}, quien, completar=completar)
+        v = cambios_votacion(db, {**dv, "_pid": pid, "mesa_libre": datos.get("mesa_libre")}, quien, completar=completar)
         etapas_v, cand_v = etapas_votacion(v, quien, completar)
         candidatos += cand_v
         if v:
@@ -1456,7 +1469,8 @@ def crear(body: NuevaPersona, request: Request, db: Database = Depends(obtener_d
     if doc.get("edad") is not None:
         doc["edad_ref"] = hoy.isoformat()
     doc.update(modelo.calcular_nac(doc, hoy))
-    v = cambios_votacion(db, {k: datos[k] for k in VOTACION_ENTRADA if k in datos}, quien)
+    v = cambios_votacion(db, {**{k: datos[k] for k in VOTACION_ENTRADA if k in datos},
+                              "mesa_libre": datos.get("mesa_libre")}, quien)
     if v:
         doc["votacion"] = v
         doc.update(modelo.derivar_votacion(v))
