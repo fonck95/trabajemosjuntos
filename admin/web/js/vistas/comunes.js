@@ -239,8 +239,10 @@ export function cuerpoVotacion(valor, { texto = '', municipio = '', mesa = '' } 
   return c;
 }
 
-/** Tope de mesa del puesto elegido (99 si no se sabe). */
-export const mesaMax = (cat, valor) => (cat.puestos || []).find((x) => String(x.id) === String(valor))?.mesas || 99;
+/** Tope de mesa del puesto elegido (99 si no se sabe). A y K guardan la mesa que digan, hasta 999 (`MESA_MAX_ADMIN` de
+ * app/api/personas.py), aunque el catálogo tenga menos. */
+export const mesaMax = (cat, valor) => (administra() ? 999
+  : (cat.puestos || []).find((x) => String(x.id) === String(valor))?.mesas || 99);
 
 /** Campos de puesto y mesa para un formulario: muestran el texto o el municipio según la opción. */
 export function camposVotacion(cat, v = {}, { prefijo = '' } = {}) {
