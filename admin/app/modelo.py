@@ -46,7 +46,8 @@ SITUACIONES_LABORALES = ["Empleado(a)", "Independiente", "Agricultor(a) o pescad
 TENENCIAS = ["Propia", "Arriendo", "Familiar", "Posesión", "Otra"]
 REGIMENES_SALUD = ["Contributivo", "Subsidiado", "Especial", "Ninguno"]
 RANGOS_EDAD = ["<18", "18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
-# Datos sensibles (Ley 1581, art. 5): solo con autorización explícita por categoría, y apagados por defecto
+# Datos sensibles (Ley 1581, art. 5): apagados por defecto. Con el ajuste encendido se registran sin una autorización
+# por categoría (las personas de la base autorizaron el tratamiento de sus datos); un «no» los borra
 SENSIBLES = {
     "etnia": {"etiqueta": "Pertenencia étnica",
               "valores": ["Indígena", "Negro o afrocolombiano", "Raizal", "Palenquero", "Rrom", "Ninguno",
@@ -923,7 +924,8 @@ def consentimiento_vigente(eventos: Iterable[dict] | None) -> dict:
     * `consentimiento_fecha`: la fecha declarada o la fecha local del evento.
     * `consentimiento_canales`: `canales_de(evento)`; vacío si no es «si».
     * `contacto_habilitado`: «si» con un medio distinto de `declarado_planilla`, o confirmado por A.
-    * `sensibles_autorizados`: categorías de los «si» seguidos al final con medio escrito o formulario, o con evidencia.
+    * `sensibles_autorizados`: categorías de los «si» seguidos al final con medio escrito o formulario, o con evidencia
+      (queda como registro: ya no condiciona registrar un dato sensible).
     * `mayor_declarado`: algún «si» con `mayor_declarado`. `autorizacion_ultima`: {id, estado} del último."""
     ev = _cronologico(eventos)
     out = {"consentimiento": "pendiente", "consentimiento_fecha": None, "consentimiento_medio": None,

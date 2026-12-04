@@ -7,7 +7,8 @@
   quitan o que toma otra ficha se desliga también de su `origen`: la importación y la supresión ya no la usan.
 * Corrigen los dígitos de un número (los dos números en el cuerpo, nunca en la ruta): el correcto toma su lugar y el
   mal escrito queda retirado (una importación no lo reactiva). El formato se sigue validando.
-* Corrigen y vacían los valores de un campo propio inactivo y borran un dato sensible aun sin autorización.
+* Corrigen y vacían los valores de un campo propio inactivo; registran un dato sensible sin una autorización por
+  categoría (con los sensibles activos) y lo borran siempre. Un «No autoriza» los borra y ya no se registran.
 * Eliminan sin bloquear (registro errado o de prueba): se borra lo mismo que en la supresión, sin huellas.
 
 P y C siguen con sus reglas. Solo datos inventados."""
@@ -294,33 +295,60 @@ def test_a_corrige_y_vacia_un_campo_propio_inactivo(sesion, como):
     assert c["clave"] not in (f.get("extra") or {})
 
 
-def test_a_borra_un_dato_sensible_y_lo_autoriza_en_la_autorizacion(sesion, como):
+def test_a_y_k_registran_y_borran_datos_sensibles_sin_autorizacion_por_categoria(sesion, como):
+    """Todas las personas autorizaron el tratamiento de sus datos: con los sensibles activos, A y K registran cualquier
+    categoría sin una autorización por categoría (antes: 422 «no autorizó», también para A). Apagados, solo borran."""
     db = sesion.app.state.db
+    k = coordinador(sesion.app, db)
     pid = persona(db, nombre="JOSEFINA INVENTADA SENSIBLE", tipo_documento="CC")
     db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
-    # A registra la autorización de una categoría (por escrito) y guarda el valor
-    r = sesion.post(f"/api/personas/{pid}/autorizacion", json={"estado": "si", "medio": "escrito", "canales": ["visita"],
-                                                               "sensibles": ["etnia"], "evidencia": "Formato 9"})
-    assert r.status_code == 200 and r.json()["sensibles_autorizados"] == ["etnia"]
-    assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 200
-    assert sesion.get(f"/api/personas/{pid}/sensibles").json()["sensibles"] == {"etnia": "Raizal"}
-    # Un valor de una categoría sin autorizar (de antes): P no lo toca; A lo borra
+    # Sin ninguna categoría autorizada, A guarda un valor y K otro
+    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sensibles_autorizados"] == [] and r.json()["sensibles_registrados"] == ["etnia"]
+    assert k.patch(f"/api/personas/{pid}", json={"sensibles": {"discapacidad": "Visual"}}).status_code == 200
+    assert sesion.get(f"/api/personas/{pid}/sensibles").json()["sensibles"] == {"etnia": "Raizal",
+                                                                               "discapacidad": "Visual"}
+    # Un valor guardado: P no lo vacía (pide la corrección); A lo borra
     db.personas.update_one({"_id": pid}, {"$set": {"sensibles.victima": "Sí"}})
     p = como("planillero")
     r = p.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": None}})
-    assert r.status_code == 422 and "no autorizó" in r.json()["detail"]
-    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": None, "etnia": None}})
+    assert r.status_code == 422 and "vaciar" in r.json()["detail"]
+    assert db.personas.find_one({"_id": pid})["sensibles"]["victima"] == "Sí"
+    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": None, "etnia": None, "discapacidad": None}})
     assert r.status_code == 200, r.text
     assert r.json()["sensibles_registrados"] == [] and db.personas.find_one({"_id": pid})["sensibles"] == {}
-    # Poner un valor sin autorización sigue siendo 422, también para A (Ley 1581, art. 6)
-    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}})
-    assert r.status_code == 422 and "no autorizó" in r.json()["detail"]
-    # Con los sensibles apagados A solo puede borrar
+    # Con los sensibles apagados, A y K solo pueden borrar
     db.personas.update_one({"_id": pid}, {"$set": {"sensibles.etnia": "Raizal"}})
     db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": False}})
-    assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Rrom"}}).status_code == 422
+    for quien in (sesion, k):
+        r = quien.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Rrom"}})
+        assert r.status_code == 422 and "desactivados" in r.json()["detail"]
     assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": None}}).status_code == 200
     assert db.personas.find_one({"_id": pid})["sensibles"] == {}
+
+
+def test_no_autoriza_borra_los_sensibles_y_ya_no_se_registran(sesion, como):
+    """Un «No autoriza» explícito sigue borrando los datos sensibles; después nadie le registra uno nuevo (P ni siquiera
+    edita su ficha) hasta un «Sí autoriza» nuevo."""
+    db = sesion.app.state.db
+    pid = persona(db, nombre="EUSEBIA INVENTADA NO AUTORIZA", tipo_documento="CC")
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal", "victima": "Sí"}})
+    assert r.status_code == 200, r.text
+    r = sesion.post(f"/api/personas/{pid}/autorizacion", json={"estado": "no"})
+    assert r.status_code == 200, r.text
+    assert r.json()["sensibles_registrados"] == []
+    d = db.personas.find_one({"_id": pid})
+    assert d["consentimiento"] == "no" and d["sensibles"] == {}
+    r = sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}})
+    assert r.status_code == 422 and "no autorizó" in r.json()["detail"]
+    assert como("planillero").patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}}).status_code == 409
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {}
+    # Con un «Sí autoriza» nuevo se vuelven a registrar
+    assert sesion.post(f"/api/personas/{pid}/autorizacion", json={"estado": "si"}).status_code == 200
+    assert sesion.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}}).status_code == 200
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {"victima": "Sí"}
 
 
 # ───────────────────────────── Eliminar ─────────────────────────────

@@ -5,7 +5,8 @@
   (se reintenta con `forzar_suprimida` y registra su «Sí autoriza»); la de otra ficha ofrece «Abrir esa ficha» y «Unir
   con esa ficha».
 * «Ver valores» muestra los datos sensibles; «Borrar el dato» los borra (null); un campo propio inactivo con valor se
-  ve y se vacía; la autorización deja marcar las categorías sensibles.
+  ve y se vacía. Con los sensibles activos, toda categoría se elige sin una autorización por categoría (A, K y P): la
+  autorización ya no tiene casillas sensibles y la de la ficha no trae nada marcado.
 * «Corregir número» en el menú del teléfono (los dos números en el cuerpo); la situación y «Pedir actualización» desde la tarjeta «Seguimiento».
 * «Eliminar» abre un solo diálogo con dos salidas; «Eliminar (registro errado o de prueba)» manda `?bloquear=0` y
   vuelve a Habitantes.
@@ -17,7 +18,7 @@ import subprocess
 
 import pytest
 
-from app import acceso, proyeccion
+from app import acceso, modelo, proyeccion
 from test_agente_mapa import requiere_navegador
 from test_formularios_datos import panel_sin_base  # noqa: F401 (fixture)
 
@@ -104,14 +105,23 @@ const adm = rol !== 'planillero';
     borrar_sensible: await hay(`${f} select[name="sens_etnia"] option[value="-"]`),
     ver_valores: await hay(`${f} [data-ver-sensibles]`),
     aut_sensible: await hay(`${f} [name="aut_sensible"]`),
+    aut_marcada: await hay(`${f} [name="aut_estado"]:checked`),
     situacion: await hay(`${F} [data-situacion]`),
     pedir: await hay(`${F} [data-pedir-act]`),
     eliminar: await hay(`${F} #suprimir`),
   };
+  // Las listas sensibles: [nombre, deshabilitada, opciones] (ninguna categoría autorizada en la ficha)
+  v.sens = await page.$$eval(`${f} select[name^="sens_"]`, (xs) => xs.map((x) => [x.name, x.disabled, [...x.options].map((o) => o.value)]));
   await page.click(`${F} [data-menu-tel="3001112233"]`);
   v.menu_tel = await page.$$eval('dialog[open] [data-accion-tel]', (xs) => xs.map((x) => x.dataset.accionTel));
   await page.click('dialog[open] [data-cerrar]');
   if (!adm) {
+    // P elige el valor de una categoría que nadie autorizó por separado y guarda
+    await abrir('sensibles');
+    await elegir('sens_victima', 'Sí');
+    await page.$eval(f, (x) => x.requestSubmit());
+    await hasta(1);
+    await tranquila();
     v.pedidos = pedidos;
     v.errores = errores;
     console.log(JSON.stringify(v));
@@ -129,8 +139,9 @@ const adm = rol !== 'planillero';
   await page.click(`${f} [data-ver-sensibles]`);
   await page.waitForSelector(`${f} #valores-sensibles b`);
   v.valores = await page.$eval(`${f} #valores-sensibles`, (x) => x.textContent);
-  // «Borrar el dato» y vaciar el campo inactivo, en un solo guardado
+  // «Borrar el dato», un valor nuevo sin autorización por categoría y vaciar el campo inactivo, en un solo guardado
   await elegir('sens_etnia', '-');
+  await elegir('sens_victima', 'Sí');
   await abrir('necesidades');
   await page.fill(`${f} [name="extra.vereda_vieja"]`, '');
   await page.$eval(f, (x) => x.requestSubmit());
@@ -179,13 +190,13 @@ const adm = rol !== 'planillero';
   await hasta(10);
   await cuando(() => !document.querySelector('#prueba-ficha [data-pedir-act]'));
   v.pedir_tras = await hay(`${F} [data-pedir-act]`);
-  // La autorización con una categoría sensible
+  // La autorización: «Sí» sin casillas sensibles; al pintarse de nuevo la ficha, nada queda marcado
   await abrir('autorizacion');
   await page.click(`${f} label:has(> [name="aut_estado"][value="si"])`);
-  await page.click(`${f} label:has(> [name="aut_sensible"][value="etnia"])`);
+  v.aut_sensible_tras_si = await hay(`${f} [name="aut_sensible"]`);
   await page.click(`${f} [data-registrar-autorizacion]`);
   await hasta(11);
-  await cuando(() => !document.querySelector('#prueba-ficha [name="aut_sensible"]:checked'));
+  await cuando(() => !document.querySelector('#prueba-ficha [name="aut_estado"]:checked'));
   // «Eliminar»: en el celular está en el menú ⋯ de la cabecera
   if (movil === '1') { await page.click(`${F} #mas-ficha`); await page.click('dialog[open] [data-ficha="suprimir"]'); }
   else await page.click(`${F} #suprimir`);
@@ -226,24 +237,35 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
     v = _correr(panel_sin_base, tmp_path, rol, permisos, editables, movil)
     assert v["errores"] == []
     assert v["chips"] is (movil == "1")
+    # Con los sensibles activos y ninguna categoría autorizada, toda lista sensible se puede elegir (antes, «Sin
+    # autorización» y deshabilitada); «Borrar el dato» sigue siendo de A y K
+    valores = {k: ["", *s["valores"]] for k, s in modelo.SENSIBLES.items()}
+    borrar = ["-"] if rol != "planillero" else []
+    assert v["sens"] == [["sens_etnia", False, valores["etnia"] + borrar],
+                         ["sens_discapacidad", False, valores["discapacidad"]],
+                         ["sens_victima", False, valores["victima"]]]
     if rol == "planillero":
-        # P: nada de lo nuevo, y su menú del teléfono sigue igual
+        # P: nada de lo nuevo, y su menú del teléfono sigue igual; la ficha no trae nada marcado en la autorización
         assert v["ve"] == {"quitar_cedula": 0, "inactivo": False, "borrar_sensible": 0, "ver_valores": 0,
-                           "aut_sensible": 0, "situacion": 0, "pedir": 0, "eliminar": 0}
+                           "aut_sensible": 0, "aut_marcada": 0, "situacion": 0, "pedir": 0, "eliminar": 0}
         assert "corregir" not in v["menu_tel"] and "retirar" not in v["menu_tel"]
-        assert v["pedidos"] == []
+        # Elige el valor de una categoría sin autorización por categoría: un solo PATCH, solo con ese dato
+        assert [(x["m"], x["ruta"], x["c"]) for x in v["pedidos"]] == [
+            ("PATCH", "/api/personas/9", {"sensibles": {"victima": "Sí"}})]
         return
+    # Sin casillas sensibles en la autorización; la de la ficha no trae nada marcado
     assert v["ve"] == {"quitar_cedula": 1, "inactivo": True, "borrar_sensible": 1, "ver_valores": 1,
-                       "aut_sensible": 3, "situacion": 2, "pedir": 1, "eliminar": 1}
+                       "aut_sensible": 0, "aut_marcada": 0, "situacion": 2, "pedir": 1, "eliminar": 1}
+    assert v["aut_sensible_tras_si"] == 0
     assert "corregir" in v["menu_tel"]
     p = [(x["m"], x["ruta"], x["c"]) for x in v["pedidos"]]
     # La cédula anterior va en el cuerpo, no en la dirección
     assert p[0] == ("POST", "/api/personas/9/cedulas-anteriores/quitar", {"cedula": "90000123"})
     assert v["quitada"] == 0
     assert "Raizal" in v["valores"]
-    # «Borrar el dato» va como null, igual que el campo propio inactivo vaciado
+    # «Borrar el dato» va como null, igual que el campo propio inactivo vaciado; el valor nuevo, sin más pasos
     assert p[1][:2] == ("PATCH", "/api/personas/9")
-    assert p[1][2]["sensibles"] == {"etnia": None} and p[1][2]["extra"] == {"vereda_vieja": None}
+    assert p[1][2]["sensibles"] == {"etnia": None, "victima": "Sí"} and p[1][2]["extra"] == {"vereda_vieja": None}
     # Cambiar la cédula: el motivo es opcional y no se manda vacío; la suprimida se confirma y se fuerza
     assert v["motivo_visible"] is True
     assert "pidió borrar sus datos" in v["confirmacion"]
@@ -265,7 +287,7 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
     assert p[9] == ("POST", "/api/personas/9/actualizacion", {"pedir": True, "nota": "Confirmar la dirección"})
     assert v["pedir_tras"] == 0
     assert p[10][:2] == ("POST", "/api/personas/9/autorizacion")
-    assert p[10][2]["estado"] == "si" and p[10][2]["sensibles"] == ["etnia"]
+    assert p[10][2]["estado"] == "si" and "sensibles" not in p[10][2]
     # «Eliminar»: dos salidas en un diálogo; la de un registro errado no bloquea un nuevo registro
     assert [k for k, _ in v["salidas"]] == ["0", "1"]
     assert v["salidas"][0][1] == "Eliminar (registro errado o de prueba)"

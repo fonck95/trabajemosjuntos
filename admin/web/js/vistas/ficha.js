@@ -237,7 +237,7 @@ export async function vistaFicha(el, { params, ir }) {
                 </div>
                 ${adm ? html`<div class="form" style="margin-top:12px">${entrada('consentimiento_fecha', 'Fecha de la autorización', { tipo: 'date', valor: p.consentimiento_fecha })}</div>
                   <button type="button" class="btn chico fantasma" data-ver-autorizaciones>Ver historial de autorizaciones</button><div id="historial-aut"></div>` : ''}
-                <div class="registrar-autorizacion">${camposAutorizacion(cat, { obligatoria: false, estados: adm ? ['si', 'no', 'revocada', 'pendiente'] : ['si', 'no', 'revocada'], sensibles: adm && cat.sensibles_activos ? SENSIBLES : null })}
+                <div class="registrar-autorizacion">${camposAutorizacion(cat, { obligatoria: false, estados: adm ? ['si', 'no', 'revocada', 'pendiente'] : ['si', 'no', 'revocada'] })}
                   <button type="button" class="btn oscuro" data-registrar-autorizacion>Registrar autorización</button></div>
               </details>
               ${cat.sensibles_activos || (adm && (p.sensibles_registrados || []).length) ? bloqueSensibles() : ''}
@@ -479,20 +479,21 @@ export async function vistaFicha(el, { params, ir }) {
     return html`<label class="campo"><span>${etiqueta}</span><input name="${nombre}" value="${val}" type="${c.tipo === 'fecha' ? 'date' : 'text'}" ${dis}></label>`;
   }
 
-  // Datos sensibles: solo con el ajuste activo y la autorización de esa categoría; los valores no vienen en la ficha.
-  // A y K borran un valor guardado («Borrar el dato»), esté o no autorizada la categoría. Las categorías se autorizan
-  // al registrar la autorización (casillas «Datos sensibles», solo A y K). Con el ajuste apagado, A y K solo ven los
-  // guardados: «Ver valores» y «Borrar el dato»
+  // Datos sensibles: con el ajuste activo, quien edita la ficha elige el valor de cualquier categoría, sin una
+  // autorización por categoría (la persona autorizó el tratamiento de sus datos); los valores no vienen en la ficha.
+  // Quien dijo «No autoriza» no recibe datos sensibles (su «no» los borró). A y K borran un valor guardado («Borrar el
+  // dato»). Con el ajuste apagado, A y K solo ven los guardados: «Ver valores» y «Borrar el dato»
   function bloqueSensibles() {
     const activos = !!cat.sensibles_activos;
-    const autorizadas = activos ? p.sensibles_autorizados || [] : [];
+    const noAutorizo = p.consentimiento === 'no';
+    const poner = activos && !noAutorizo;
     const registrados = p.sensibles_registrados || [];
     return html`<details class="bloque" data-bloque="sensibles"><summary>Datos sensibles</summary>
-      <p class="sec">${activos ? 'Solo con autorización expresa del titular para cada categoría. Los valores no se muestran en la ficha.' : 'Desactivados: solo puede ver o borrar los guardados.'}</p>
+      <p class="sec">${!activos ? 'Desactivados: solo puede ver o borrar los guardados.' : noAutorizo ? 'No autorizó el tratamiento de sus datos: no se registran datos sensibles.' : 'Los valores no se muestran en la ficha.'}</p>
       <div class="form">${Object.entries(SENSIBLES).filter(([k]) => activos || registrados.includes(k)).map(([k, s]) => {
-        const autorizada = autorizadas.includes(k), borrar = adm && registrados.includes(k);
+        const borrar = adm && registrados.includes(k);
         return html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>
-        <select name="sens_${k}" ${(autorizada || borrar) && ed('sensibles') ? '' : 'disabled'}><option value="">${autorizada || borrar ? 'Sin cambio' : 'Sin autorización'}</option>${autorizada ? s.valores.map((x) => html`<option>${x}</option>`) : ''}${borrar ? html`<option value="-">Borrar el dato</option>` : ''}</select></label>`;
+        <select name="sens_${k}" ${(poner || borrar) && ed('sensibles') ? '' : 'disabled'}><option value="">Sin cambio</option>${poner ? s.valores.map((x) => html`<option>${x}</option>`) : ''}${borrar ? html`<option value="-">Borrar el dato</option>` : ''}</select></label>`;
       })}</div>
       ${adm && registrados.length ? html`<button type="button" class="btn chico" data-ver-sensibles>Ver valores (queda registrado)</button><div id="valores-sensibles"></div>` : ''}
     </details>`;

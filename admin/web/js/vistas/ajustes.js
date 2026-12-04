@@ -353,7 +353,7 @@ export async function vistaAjustes(el, { q } = {}) {
         <section class="tarjeta c-6">
           <h2>Datos sensibles y compromiso</h2>
           <form id="f-otros" class="form" style="margin-top:12px">
-            ${casilla('sensibles_activos', aj.sensibles_activos, 'Recoger datos sensibles (etnia, discapacidad, víctima), solo con autorización explícita por categoría')}
+            ${casilla('sensibles_activos', aj.sensibles_activos, 'Recoger datos sensibles (etnia, discapacidad, víctima) en la ficha, sin pedir autorización por categoría')}
             ${numero('dias_reintento_dato', aj.dias_reintento_dato, 'Días antes de volver a pedir un dato que no dieron', 7, 730)}
             <label class="campo"><span>Versión del compromiso de confidencialidad</span><input name="compromiso_version" value="${aj.compromiso_version || ''}" maxlength="40" required></label>
             <label class="campo ancho"><span>Enlace para consultar el puesto (Registraduría; verifíquelo antes de usarlo)</span><input name="enlace_consulta_puesto" type="url" value="${aj.enlace_consulta_puesto || ''}" maxlength="300" placeholder="https://…"></label>

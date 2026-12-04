@@ -1214,19 +1214,27 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
                                        for k in [*poner_x, *quitar_x]},
                              "despues": {k: ("(oculto)" if activos[k].get("sensible") else poner_x.get(k))
                                          for k in [*poner_x, *quitar_x]}}
-    # Datos sensibles: solo con la categoría autorizada y los sensibles activos (1.3). Borrar un valor (null) A y K lo
-    # hacen siempre: borrar no es tratar un dato nuevo
+    # Datos sensibles (1.3): con los sensibles activos, quien edita la ficha registra cualquier categoría, sin una
+    # autorización por categoría (todas las personas de la base autorizaron el tratamiento de sus datos y las nuevas lo
+    # aceptan antes de registrarse). Quien dijo «no» no recibe datos sensibles: su «no» los borró. Borrar un valor
+    # (null) es de A y K, que lo hacen siempre, también con los sensibles apagados: borrar no es tratar un dato nuevo.
+    # P no vacía un dato, como en los demás campos
     if body.sensibles is not None:
         solo_borrar = adm and all(_vacio(v) for v in body.sensibles.values())
         if not modelo.leer_ajustes(db).get("sensibles_activos") and not solo_borrar:
             raise HTTPException(422, "Los datos sensibles están desactivados")
-        autorizados = set(antes.get("sensibles_autorizados") or [])
+        actual_s = antes.get("sensibles") or {}
         poner_s, quitar_s = {}, []
         for c, v in body.sensibles.items():
             if c not in modelo.SENSIBLES:
                 raise HTTPException(422, "Categoría sensible desconocida")
-            if c not in autorizados and not (adm and _vacio(v)):
-                raise HTTPException(422, f"El titular no autorizó «{modelo.SENSIBLES[c]['etiqueta']}»")
+            if _vacio(v) and not adm:
+                if not _vacio(actual_s.get(c)):
+                    raise HTTPException(422, "Pida la corrección al administrador: su rol no puede vaciar un dato")
+                continue
+            if not _vacio(v) and antes.get("consentimiento") == "no":
+                raise HTTPException(422, "Esta persona no autorizó el tratamiento de sus datos: sus datos sensibles "
+                                         "no se registran")
             if _vacio(v):
                 quitar_s.append(c)
             elif v not in modelo.SENSIBLES[c]["valores"]:

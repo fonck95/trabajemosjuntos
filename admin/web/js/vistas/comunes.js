@@ -280,26 +280,32 @@ export const mediosDelRol = () => (administra()
   : MEDIOS_POR_ROL[sesion.rol] || []);
 
 /**
- * Bloque de autorización obligatoria y sin valor por defecto: «Sí» pide medio, canales, evidencia y mayor de 18; el
- * aviso de privacidad va en un recuadro. `name` de los campos con el prefijo `aut_`. Con `sensibles` (el catálogo de
- * categorías, solo A y K con los datos sensibles activos), «Sí» también deja marcar las categorías sensibles que el
- * titular autoriza expresamente (Ley 1581, art. 6: por escrito, por formulario o con evidencia).
+ * El alta trae «Sí autoriza» marcado, con el medio «Formulario»: quien se registra ya aceptó la autorización de datos
+ * en un paso previo de aceptación. Quien registra lo puede cambiar. Los canales quedan sin marcar, como siempre.
  */
-export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'], sensibles = null } = {}) {
+const AUTORIZACION_PREVIA = Object.freeze({ estado: 'si', medio: 'formulario' });
+
+/**
+ * Bloque de autorización: «Sí» pide medio, canales, evidencia y mayor de 18; el aviso de privacidad va en un recuadro.
+ * `name` de los campos con el prefijo `aut_`. Sin valor por defecto, salvo `inicial` ({estado, medio}; el alta trae
+ * `AUTORIZACION_PREVIA`): esa respuesta sale marcada y se puede cambiar.
+ */
+export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'], inicial = null } = {}) {
   const t = { si: 'Sí autoriza', no: 'No autoriza', pendiente: 'Todavía no responde', revocada: 'Revocó' };
   const avisoTexto = cat.aviso_privacidad?.texto;
+  const estadoInicial = estados.includes(inicial?.estado) ? inicial.estado : null;
+  const medioInicial = estadoInicial === 'si' ? inicial.medio : null;
   return html`<fieldset class="bloque-autorizacion-ficha ancho">
     <legend>Autorización de tratamiento de datos${obligatoria ? ' *' : ''}</legend>
     ${avisoTexto ? html`<div class="recuadro-aviso"><b>Aviso de privacidad${cat.aviso_privacidad?.version ? ` (${cat.aviso_privacidad.version})` : ''}</b><p>${avisoTexto}</p>
       ${cat.aviso_privacidad?.responsable ? html`<small>Responsable: ${cat.aviso_privacidad.responsable}${cat.aviso_privacidad?.contacto ? ' · ' + cat.aviso_privacidad.contacto : ''}</small>` : ''}</div>`
       : html`<div class="recuadro-aviso"><b>Aviso de privacidad</b><p>Lea al titular el aviso de privacidad vigente antes de pedir su autorización.</p></div>`}
-    <div class="opciones-radio" role="radiogroup">${estados.map((e) => html`<label class="chip opcion"><input type="radio" name="aut_estado" value="${e}" ${obligatoria ? 'required' : ''}> ${t[e]}</label>`)}</div>
-    <div class="form" data-aut-si hidden>
-      <label class="campo"><span>Medio</span><select name="aut_medio">${mediosDelRol().map((m) => html`<option value="${m}">${MEDIOS_AUTORIZACION[m] || m}</option>`)}</select></label>
+    <div class="opciones-radio" role="radiogroup">${estados.map((e) => html`<label class="chip opcion"><input type="radio" name="aut_estado" value="${e}" ${obligatoria ? 'required' : ''} ${e === estadoInicial ? 'checked' : ''}> ${t[e]}</label>`)}</div>
+    <div class="form" data-aut-si ${estadoInicial === 'si' ? '' : 'hidden'}>
+      <label class="campo"><span>Medio</span><select name="aut_medio">${mediosDelRol().map((m) => html`<option value="${m}" ${m === medioInicial ? 'selected' : ''}>${MEDIOS_AUTORIZACION[m] || m}</option>`)}</select></label>
       <div class="campo ancho"><span>Canales autorizados</span><div class="chips">${Object.entries(CANALES_AUTORIZACION).map(([k, tx]) => html`<label class="chip opcion"><input type="checkbox" name="aut_canal" value="${k}"> ${tx}</label>`)}</div></div>
       <label class="campo ancho"><span>Evidencia</span><input name="aut_evidencia" maxlength="300" placeholder="Formato firmado, planilla 14, folio 3"></label>
       <label class="casilla ancho"><input type="checkbox" name="aut_mayor"> Declara ser mayor de 18 años</label>
-      ${sensibles ? html`<div class="campo ancho"><span>Datos sensibles que autoriza</span><div class="chips">${Object.entries(sensibles).map(([k, s]) => html`<label class="chip opcion"><input type="checkbox" name="aut_sensible" value="${k}"> ${s.etiqueta}</label>`)}</div></div>` : ''}
     </div>
   </fieldset>`;
 }
@@ -324,8 +330,6 @@ export function leerAutorizacion(form, { estricta = false } = {}) {
     aut.canales = $$('[name="aut_canal"]:checked', form).map((x) => x.value);
     aut.evidencia = campo('aut_evidencia')?.value.trim() || null;
     aut.mayor_declarado = !!campo('aut_mayor')?.checked;
-    const sensibles = $$('[name="aut_sensible"]:checked', form).map((x) => x.value);
-    if (sensibles.length) aut.sensibles = sensibles;
     // El planillero registra el «sí» sin más pasos: evidencia, canales y «mayor de 18» son opcionales para él, salvo
     // `estricta` (devolverle el «sí» a quien dijo «no»)
     if (!administra() && (sesion.rol !== 'planillero' || estricta)) {
@@ -687,7 +691,9 @@ export function formularioNuevaPersona({ cat, reunionId = null, nombreInicial = 
       ${necesidades.length ? html`<details class="bloque ancho secundario"><summary>Necesidades (opcional)</summary><div class="chips">${necesidades.map((e) => html`<button type="button" class="chip" data-et="${e.id}" aria-pressed="false">${e.nombre}</button>`)}</div></details>` : ''}
       ${camposAutorizacion(cat, { obligatoria: !esPlanillero(),
         // «Todavía no responde» es de A y K (el servidor se lo niega a los demás): sin responder, el alta queda pendiente
-        estados: administra() ? ['si', 'no', 'pendiente'] : ['si', 'no'] })}
+        estados: administra() ? ['si', 'no', 'pendiente'] : ['si', 'no'],
+        // «Sí autoriza», por formulario: quien se registra ya aceptó la autorización de datos en un paso previo
+        inicial: AUTORIZACION_PREVIA })}
       <div class="ancho" id="conflicto" aria-live="polite"></div>
     </form>`,
     pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="guardar">Guardar</button>`,

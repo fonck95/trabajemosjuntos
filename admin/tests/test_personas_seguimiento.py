@@ -1,6 +1,8 @@
 """Seguimiento y datos nuevos de la ficha (1.3, 1.4, 1.7, 2.4, 8.2): situación, «no disponible», «marcar como
-atendido», duplicado, avisos de coherencia, datos sensibles con autorización, votación desde el panel, alta con
-autorización y alta simultánea. Solo datos inventados."""
+atendido», duplicado, avisos de coherencia, datos sensibles sin autorización por categoría, votación desde el panel,
+alta con autorización y alta simultánea. Solo datos inventados."""
+import json
+
 from app import modelo
 from ayudas_g3 import coordinador, persona, puesto
 
@@ -58,23 +60,53 @@ def test_duplicado_y_avisos(sesion, como):
     assert (f["estado_civil"], f["estrato"], f["jefe_hogar"]) == ("Viudo(a)", 2, True)
 
 
-def test_sensibles_con_autorizacion(sesion, como):
+def test_sensibles_sin_autorizacion_por_categoria(sesion, como):
+    """Todas las personas autorizaron el tratamiento de sus datos: con los sensibles activos, P registra cualquier
+    categoría sin una autorización por categoría (antes: 422 «no autorizó»). Apagados, nada. Ni la ficha ni la
+    auditoría llevan los valores."""
     db = sesion.app.state.db
     pid = persona(db, nombre="CALIXTA INVENTADA SENSIBLE", tipo_documento="CC")
     p = como("planillero")
-    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 422  # apagados
-    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
     r = p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}})
-    assert r.status_code == 422 and "no autorizó" in r.json()["detail"]
-    r = p.post(f"/api/personas/{pid}/autorizacion", json={
-        "estado": "si", "medio": "escrito", "canales": ["visita"], "sensibles": ["etnia"], "evidencia": "Formato 7",
-        "mayor_declarado": True})
-    assert r.status_code == 200 and r.json()["sensibles_registrados"] == []
-    f = p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).json()
-    assert f["sensibles_registrados"] == ["etnia"] and "sensibles" not in f
-    assert db.personas.find_one({"_id": pid})["sensibles"] == {"etnia": "Raizal"}
-    assert all("Raizal" not in (x.get("detalle") or "") for x in db.auditoria.find({"entidad_id": pid}))
-    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": "Sí"}}).status_code == 422
+    assert r.status_code == 422 and "desactivados" in r.json()["detail"]  # apagados
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    assert not db.personas.find_one({"_id": pid}).get("sensibles_autorizados")  # ninguna categoría autorizada
+    r = p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal", "victima": "Sí"}})
+    assert r.status_code == 200, r.text
+    f = r.json()
+    assert f["sensibles_registrados"] == ["etnia", "victima"] and "sensibles" not in f
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {"etnia": "Raizal", "victima": "Sí"}
+    auditoria = json.dumps(list(db.auditoria.find({"entidad_id": pid}, {"_id": 0})), default=str, ensure_ascii=False)
+    assert "Raizal" not in auditoria and db.auditoria.find_one({"accion": "editar", "entidad_id": pid, "uid": p.uid})
+    # Un valor fuera del catálogo o una categoría desconocida siguen siendo 422
+    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"discapacidad": "Inventada"}}).status_code == 422
+    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"religion": "Inventada"}}).status_code == 422
+    # P cambia un valor, pero no lo vacía (como en los demás campos): borrar es de A y K
+    assert p.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Rrom"}}).status_code == 200
+    r = p.patch(f"/api/personas/{pid}", json={"sensibles": {"victima": None}})
+    assert r.status_code == 422 and "vaciar" in r.json()["detail"]
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {"etnia": "Rrom", "victima": "Sí"}
+    # Apagados otra vez: P no registra nada
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": False}})
+    r = p.patch(f"/api/personas/{pid}", json={"sensibles": {"discapacidad": "Visual"}})
+    assert r.status_code == 422 and "desactivados" in r.json()["detail"]
+    assert "discapacidad" not in db.personas.find_one({"_id": pid})["sensibles"]
+
+
+def test_sensibles_lo_demas_de_p_y_c_sigue_igual(sesion, como):
+    """Sin la autorización por categoría, P y C no ganan nada más: C no edita (403), ninguno de los dos lee los valores
+    (403) y sus fichas no los traen."""
+    db = sesion.app.state.db
+    pid = persona(db, nombre="DIONISIA INVENTADA SENSIBLE", tipo_documento="CC", consentimiento="si",
+                  sensibles={"victima": "Sí"})
+    db.meta.update_one({"_id": "ajustes"}, {"$set": {"sensibles_activos": True}}, upsert=True)
+    p, c = como("planillero"), como("consultor")
+    assert c.patch(f"/api/personas/{pid}", json={"sensibles": {"etnia": "Raizal"}}).status_code == 403
+    for quien in (p, c):
+        assert quien.get(f"/api/personas/{pid}/sensibles").status_code == 403
+    assert "sensibles" not in p.get(f"/api/personas/{pid}").json()
+    assert db.personas.find_one({"_id": pid})["sensibles"] == {"victima": "Sí"}
+    assert not db.auditoria.find_one({"accion": "ver_sensibles", "entidad_id": pid})
 
 
 def test_votacion_desde_el_panel(sesion, como):
