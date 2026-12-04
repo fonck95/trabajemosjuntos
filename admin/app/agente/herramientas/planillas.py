@@ -1103,8 +1103,8 @@ async def _quien_capturo(ctx: Contexto, a: CargarEntrada, plan: _Plan) -> str:
         if u is not None:
             return f"{_linea(sube.get('nombre') or sube.get('usuario'), 80)} (el planillero que subió la foto)"
         return "Sin planillero (no se dijo quién llenó el papel)"
-    u = await run_in_threadpool(ctx.db.usuarios.find_one, {"_id": a.capturado_por, "rol": "planillero"},
-                                {"nombre": 1, "usuario": 1})
+    u = await run_in_threadpool(ctx.db.usuarios.find_one, {"_id": a.capturado_por, "rol": "planillero",
+                                                           "eliminado": {"$ne": True}}, {"nombre": 1, "usuario": 1})
     if u is None:
         raise ErrorHerramienta("«capturado_por» debe ser el uid de un planillero.", "planillero", estado=422)
     return _linea(u.get("nombre") or u.get("usuario"), 80) or f"Planillero #{a.capturado_por}"

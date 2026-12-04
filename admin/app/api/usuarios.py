@@ -5,10 +5,17 @@ compromiso de confidencialidad e indicadores) e indicadores por usuario (5.1) y 
   asignación, los desactiva, reactiva, desbloquea y les restablece la clave, y ve a todos con sus indicadores; no crea
   coordinadores, no toca la cuenta de otro coordinador y no cambia roles (403 `permiso`). Eso es solo de A.
 * Los coordinadores no tienen asignación: como A, trabajan sobre toda la base.
-* Los usuarios nunca se borran: se desactivan. Desactivar, cambiar el rol, restablecer la clave y «Cerrar sesiones»
-  suben su `version`, y sus sesiones caen en la petición siguiente. Desactivar, reactivar, cambiar el rol o la
-  asignación borra además sus conversaciones con el asistente: lo que el modelo le mostró era de su rol o su zona de
-  antes.
+* Desactivar, cambiar el rol, restablecer la clave y «Cerrar sesiones» suben su `version`, y sus sesiones caen en la
+  petición siguiente. Desactivar, reactivar, cambiar el rol o la asignación borra además sus conversaciones con el
+  asistente: lo que el modelo le mostró era de su rol o su zona de antes.
+* Eliminar (`DELETE /usuarios/{uid}`, `usuarios.eliminar`: solo A) deja una lápida: el documento queda con
+  `eliminado`, sin clave, teléfono ni asignación, y conserva `usuario`, `nombre` y `rol` para que lo que registró siga a
+  su nombre (la auditoría, `creado_por` de las fichas, los acercamientos y las planillas guardan su uid o su usuario).
+  Se borran sus sesiones, sus ingresos fallidos, sus conversaciones con el asistente, sus claves y propuestas por MCP,
+  y suelta las personas que tenía tomadas en la cola. El nombre de usuario queda reservado (índice único): no se puede
+  crear otro igual. La lápida no sale en la lista, los indicadores, el avance ni los selectores, y toda ruta de un
+  usuario responde 404 (`_usuario`): no se puede reactivar. Los catálogos la siguen trayendo, inactiva, para poner el
+  nombre a lo que hizo. Ni el administrador (uid 0) ni la propia cuenta se eliminan (409).
 * La clave temporal se muestra una sola vez (en la respuesta del alta o del restablecimiento), vence a las 72 h y no
   va a la auditoría ni a ningún GET.
 * Los indicadores de varios usuarios se calculan con un `$group` por usuario, no con una consulta por usuario:
@@ -391,8 +398,12 @@ def _fila(u: dict, est: dict, ind: dict | None = None) -> dict:
     return fila
 
 
+# Los usuarios eliminados (una lápida, ver `eliminar`) no salen en listas ni se dejan tocar
+VIGENTE = {"eliminado": {"$ne": True}}
+
+
 def _usuario(db: Database, uid: int) -> dict:
-    u = db.usuarios.find_one({"_id": uid}, {"clave": 0})
+    u = db.usuarios.find_one({"_id": uid, **VIGENTE}, {"clave": 0})
     if u is None:
         raise HTTPException(404, "No existe ese usuario")
     return u
@@ -417,7 +428,7 @@ def listar(desde: str | None = None, hasta: str | None = None, tratables: int = 
     """Los usuarios con sus indicadores del periodo; con `tratables` (el asistente), sin contar a quienes no
     autorizaron."""
     d, h, td, th = periodo(desde, hasta)
-    usuarios = list(db.usuarios.find({}, {"clave": 0}).sort([("activo", -1), ("usuario", 1)]))
+    usuarios = list(db.usuarios.find(VIGENTE, {"clave": 0}).sort([("activo", -1), ("usuario", 1)]))
     ind = indicadores(db, [u["_id"] for u in usuarios], d, h, td, th, bool(tratables))
     est = _estado(db, usuarios)
     return [_fila(u, est, ind.get(u["_id"])) for u in usuarios]
@@ -431,8 +442,10 @@ def crear(body: UsuarioNuevo, request: Request, db: Database = Depends(obtener_d
         raise HTTPException(422, "El usuario lleva de 3 a 40 letras sin tildes, números, punto, guion o guion bajo")
     if _reservado(request.app.state.cfg, usuario):
         raise HTTPException(409, "Ese nombre de usuario está reservado; elija otro")
-    if db.usuarios.find_one({"usuario": usuario}, {"_id": 1}):
-        raise HTTPException(409, "Ya existe un usuario con ese nombre")
+    previo = db.usuarios.find_one({"usuario": usuario}, {"eliminado": 1})
+    if previo:
+        raise HTTPException(409, "Ese nombre fue de un usuario eliminado; elija otro" if previo.get("eliminado")
+                            else "Ya existe un usuario con ese nombre")
     asignacion = _asignacion(db, body.asignacion)
     _sin_asignacion(body.rol, asignacion)
     temporal, vence = acceso.clave_temporal(), acceso.vence_temporal()
@@ -455,7 +468,7 @@ def crear(body: UsuarioNuevo, request: Request, db: Database = Depends(obtener_d
 def indicadores_todos(desde: str | None = None, hasta: str | None = None, db: Database = Depends(obtener_db),
                       _: Quien = Depends(GESTIONAR)):
     d, h, td, th = periodo(desde, hasta)
-    usuarios = list(db.usuarios.find({}, {"usuario": 1, "nombre": 1, "rol": 1, "activo": 1}).sort("usuario", 1))
+    usuarios = list(db.usuarios.find(VIGENTE, {"usuario": 1, "nombre": 1, "rol": 1, "activo": 1}).sort("usuario", 1))
     ind = indicadores(db, [u["_id"] for u in usuarios], d, h, td, th)
     filas = [{"uid": u["_id"], "usuario": u.get("usuario"), "nombre": u.get("nombre"), "rol": u.get("rol"),
               "activo": bool(u.get("activo")), **ind[u["_id"]]} for u in usuarios]
@@ -484,7 +497,8 @@ def avance(por: Literal["lugar", "area"] = "lugar", tratables: int = 0, db: Data
     `tratables` (el asistente), sin quienes no autorizaron."""
     clave = "lugares" if por == "lugar" else "areas"
     responsables: dict[int, list] = {}
-    for u in db.usuarios.find({"activo": True}, {"usuario": 1, "nombre": 1, "rol": 1, "asignacion": 1}).sort("usuario", 1):
+    for u in db.usuarios.find({"activo": True, **VIGENTE}, {"usuario": 1, "nombre": 1, "rol": 1, "asignacion": 1}
+                              ).sort("usuario", 1):
         for i in (u.get("asignacion") or {}).get(clave) or []:
             responsables.setdefault(i, []).append({"id": u["_id"], "usuario": u.get("usuario"), "nombre": u.get("nombre"),
                                                    "rol": u.get("rol")})
@@ -613,6 +627,33 @@ def desbloquear(uid: int, db: Database = Depends(obtener_db), adm: Quien = Depen
     _exigir_sobre(adm, u.get("rol"))
     n = db.intentos.delete_many({"nombre_h": acceso.nombre_h(db, u.get("usuario")), "ok": False}).deleted_count
     bd.auditar(db, adm, "desbloquear", "usuario", uid, {"fallos": n})
+    return {"ok": True}
+
+
+@r.delete("/usuarios/{uid}")
+def eliminar(uid: int, db: Database = Depends(obtener_db), adm: Quien = Depends(requiere("usuarios.eliminar"))):
+    """Elimina a un usuario (solo A): deja la lápida que describe el docstring del módulo. 409 para el administrador o
+    la propia cuenta; 404 si no existe o ya se eliminó."""
+    if uid in (0, adm.uid):
+        raise HTTPException(409, "No se puede eliminar la cuenta del administrador ni la propia")
+    u = _usuario(db, uid)
+    ahora = bd.ahora()
+    hecho = db.usuarios.update_one({"_id": uid, **VIGENTE}, {
+        "$set": {"activo": False, "eliminado": True, "eliminado_en": ahora, "eliminado_por": adm.uid,
+                 "desactivado_en": u.get("desactivado_en") or ahora, "telefono": None,
+                 "asignacion": {"lugares": [], "areas": []}, "debe_cambiar_clave": False, "clave_temporal_vence": None,
+                 "actualizado_en": ahora},
+        "$unset": {"clave": "", "volumen": ""}, "$inc": {"version": 1}})
+    if not hecho.modified_count:
+        raise HTTPException(404, "No existe ese usuario")  # otra petición lo eliminó en el medio
+    db.sesiones.delete_many({"uid": uid})
+    db.intentos.delete_many({"nombre_h": acceso.nombre_h(db, u.get("usuario"))})
+    bd.borrar_conversaciones(db, {"uid": uid})
+    db.claves_mcp.delete_many({"uid": uid})
+    db.mcp_propuestas.delete_many({"uid": uid})  # solo las veía él (Mi cuenta)
+    db.personas.update_many({"en_curso.uid": uid}, {"$set": {"en_curso": None}})  # suelta las que tenía tomadas
+    bd.auditar(db, adm, "eliminar_usuario", "usuario", uid,
+               {"usuario": u.get("usuario"), "nombre": u.get("nombre"), "rol": u.get("rol")})
     return {"ok": True}
 
 

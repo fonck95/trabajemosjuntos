@@ -92,8 +92,8 @@ def _exigir_nombre_libre(db: Database, nombre: str, aid: int | None = None) -> N
 def _asignables(db: Database, uids: list[int]) -> list[int]:
     """Los uid sin repetir, en orden; 422 si alguno no es un planillero o consultor."""
     uids = list(dict.fromkeys(uids))
-    hay = {u["_id"] for u in db.usuarios.find({"_id": {"$in": uids}, "rol": {"$in": list(acceso.ROLES_CAMPO)}},
-                                               {"_id": 1})}
+    hay = {u["_id"] for u in db.usuarios.find({"_id": {"$in": uids}, "rol": {"$in": list(acceso.ROLES_CAMPO)},
+                                                "eliminado": {"$ne": True}}, {"_id": 1})}
     faltan = [u for u in uids if u not in hay]
     if faltan:
         raise HTTPException(422, f"Solo se asignan zonas a planilleros y consultores: {faltan}")

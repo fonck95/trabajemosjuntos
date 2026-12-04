@@ -22,7 +22,7 @@ const ACCIONES = {
   actualizacion_atendida: 'actualizó los datos pendientes de', situacion: 'reportó la situación de', no_disponible: 'marcó un dato no disponible de',
   reportar_duplicado: 'reportó un duplicado de', solicitud_crear: 'registró una solicitud de', solicitud_editar: 'respondió una solicitud de',
   resolver_conflicto: 'resolvió un conflicto de cédula de', ver_sensibles: 'consultó datos sensibles de', crear_usuario: 'creó un usuario',
-  editar_usuario: 'editó un usuario', restablecer_clave: 'restableció una clave', ajustes: 'cambió los ajustes',
+  editar_usuario: 'editó un usuario', eliminar_usuario: 'eliminó un usuario', restablecer_clave: 'restableció una clave', ajustes: 'cambió los ajustes',
   confirmar_autorizaciones: 'confirmó autorizaciones de una planilla', crear_area: 'dibujó una zona', editar_area: 'editó una zona',
   borrar_area: 'borró una zona', crear_puesto: 'creó un puesto', editar_puesto: 'editó un puesto',
   borrar_puesto: 'borró un puesto',

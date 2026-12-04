@@ -161,7 +161,8 @@ async def importar(request: Request, archivos: list[UploadFile] = File(...), cap
                    db: Database = Depends(obtener_db), adm: Quien = Depends(requiere("importar"))):
     cfg = request.app.state.cfg
     if capturado_por is not None:
-        planillero = await run_in_threadpool(db.usuarios.find_one, {"_id": capturado_por, "rol": "planillero"}, {"_id": 1})
+        planillero = await run_in_threadpool(db.usuarios.find_one, {"_id": capturado_por, "rol": "planillero",
+                                                                    "eliminado": {"$ne": True}}, {"_id": 1})
         if planillero is None:
             raise HTTPException(422, "«Capturado por» debe ser un planillero")
     tmp = Path(tempfile.mkdtemp(prefix="panel-import-"))

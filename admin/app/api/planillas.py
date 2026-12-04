@@ -112,7 +112,8 @@ async def _exigir_lectura(request: Request, quien: Quien) -> dict:
 async def _capturado_por(request: Request, uid: int | None) -> None:
     if uid is None:
         return
-    p = await run_in_threadpool(request.app.state.db.usuarios.find_one, {"_id": uid, "rol": "planillero"}, {"_id": 1})
+    p = await run_in_threadpool(request.app.state.db.usuarios.find_one,
+                                {"_id": uid, "rol": "planillero", "eliminado": {"$ne": True}}, {"_id": 1})
     if p is None:
         raise pl.ErrorPlanilla(422, "planillero")
 

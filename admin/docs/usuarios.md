@@ -5,11 +5,12 @@ El panel tiene cuatro roles:
 - El **administrador** entra con la credencial de Railway (`ADMIN` y `password`). Puede todo.
 - Los **coordinadores** los crea el administrador. Tienen **todos los permisos del administrador** (importar, unir,
   suprimir, mapa y zonas, tablero, calidad, auditoría, ver los datos políticos, la cédula completa y los sensibles,
-  crear planilleros y consultores…) **salvo** cinco cosas que son solo del administrador:
+  crear planilleros y consultores…) **salvo** estas cosas, que son solo del administrador:
   - **descargar** datos de personas: la base única y lo filtrado en Excel, y los asistentes de una reunión en CSV.
     Los demás consultan en pantalla (la plantilla vacía de la planilla sigue disponible);
   - crear, editar, desactivar, reactivar o restablecer la clave de un **coordinador**;
   - **cambiar el rol** de cualquier usuario (el rol se fija al crearlo);
+  - **eliminar** un usuario (`usuarios.eliminar`);
   - cambiar los **ajustes que son permisos**: presupuestos diarios, sesiones, política de contacto del consultor,
     datos sensibles, tope de cédulas dictadas, versión del compromiso, qué campos propios son sensibles y los del
     asistente (quiénes lo usan, si propone cambios, Mnemo para coordinadores, retención y mensajes por día). El
@@ -43,12 +44,13 @@ un coordinador no aparecen acciones, y **Cambiar rol** no aparece nunca.
 
 | Acción | Efecto |
 |---|---|
-| Desactivar | No puede ingresar; sus sesiones caen en la siguiente acción que haga. Los usuarios **nunca se borran**. |
+| Desactivar | No puede ingresar hasta que lo activen de nuevo; sus sesiones caen en la siguiente acción que haga. |
 | Cambiar rol | Solo el administrador: coordinador, planillero o consultor. Cierra sus sesiones. Quien pasa a coordinador deja su asignación. |
 | Restablecer clave | Nueva clave temporal (72 h). Cierra sus sesiones. |
 | Cerrar sesiones | Cierra todas sus sesiones abiertas. |
 | Desbloquear | Borra sus ingresos fallidos recientes (si se equivocó varias veces y quedó esperando). |
 | Editar | Nombre, teléfono y asignación. No cierra sesiones: la asignación vale en la petición siguiente. |
+| Eliminar | Solo el administrador, con una confirmación. Ya no puede entrar y **no se puede deshacer**. Lo que registró (fichas, acercamientos, planillas, auditoría) sigue a su nombre. Se borran su clave, su teléfono, su asignación, sus sesiones, sus conversaciones con el asistente y sus claves de MCP, y suelta las personas que tenía tomadas en la cola. Deja de salir en Usuarios y en los selectores; su nombre de usuario no se puede volver a usar. |
 
 Cambiar la clave del administrador en Railway cierra **todas** las sesiones, también las de los usuarios.
 
@@ -95,7 +97,8 @@ se la vuelve de su zona. El consultor no tiene ninguno de los dos. Ver
 
 En el código, lo que el administrador hace con los datos se comprueba con `quien.puede(permiso)` o `quien.administra`
 (administrador o coordinador), nunca con el nombre del rol; lo exclusivo del administrador son los permisos de
-`SOLO_ADMIN` (`usuarios.coordinadores`, `usuarios.roles` y `permisos.modificar`). Un ajuste de permisos se valida con
+`SOLO_ADMIN` (`usuarios.coordinadores`, `usuarios.roles`, `permisos.modificar`, `exportar`, `agente.conectar` y
+`usuarios.eliminar`). Un ajuste de permisos se valida con
 `acceso.exigir_ajustes`.
 
 Cada ficha o fila que el panel sirve, y cada líder que responde la barra del «Liderado por», queda en `lecturas`
@@ -147,8 +150,8 @@ existían antes del periodo y se cambiaron en él; la que se registró en el per
 «Registradas». Lo mismo vale para cada persona del equipo («Quién»): sus registradas más sus modificadas son su total.
 El Excel de esa lista trae a todas esas personas, y el aviso tras descargar dice cuántas lleva.
 
-Crear, desactivar o cambiar el rol de un usuario (también de un coordinador) queda en la auditoría con quién lo hizo
-(`uid` y `rol`).
+Crear, desactivar, eliminar o cambiar el rol de un usuario (también de un coordinador) queda en la auditoría con quién
+lo hizo (`uid` y `rol`).
 
 ## Exportación
 

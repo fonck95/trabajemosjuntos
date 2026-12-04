@@ -61,7 +61,8 @@ def test_roles_y_permisos_del_coordinador():
     assert acceso.ROLES == {"admin", "coordinador", "planillero", "consultor"}
     assert acceso.SOLO_ADMIN == frozenset({"usuarios.coordinadores", "usuarios.roles", "permisos.modificar",
                                            "exportar",  # adenda 2: las descargas son solo de A
-                                           "agente.conectar"})  # la conexión con la cuenta de Mnemo de A
+                                           "agente.conectar",  # la conexión con la cuenta de Mnemo de A
+                                           "usuarios.eliminar"})  # eliminar un usuario
     assert acceso.ROLES_ADMIN == frozenset({"admin", "coordinador"})
     K = acceso.Quien(uid=7, usuario="coordinador7", rol="coordinador", permisos=acceso.PERMISOS["coordinador"])
     A = acceso.Quien(uid=0, usuario="admin", rol="admin", permisos=acceso.PERMISOS["admin"])
@@ -129,6 +130,10 @@ def test_coordinador_crea_y_gestiona_planilleros_y_consultores(sesion, coordinad
     assert k.post(f"/api/usuarios/{p}/clave").status_code == 200
     assert k.delete(f"/api/usuarios/{p}/sesiones").status_code == 200
     assert k.delete(f"/api/usuarios/{p}/bloqueo").status_code == 200
+    # No elimina usuarios (`usuarios.eliminar` es solo de A): 403 y el usuario sigue igual
+    for objetivo in (p, nuevos["consultor"], k.uid):
+        assert _es_permiso(k.delete(f"/api/usuarios/{objetivo}")), objetivo
+    assert not db.usuarios.count_documents({"eliminado": True})
     # Ve a todos, con su detalle e indicadores (también a los coordinadores)
     filas = {u["id"]: u for u in k.get("/api/usuarios").json()}
     assert set(filas) >= {k.uid, *nuevos.values()} and filas[k.uid]["rol"] == "coordinador"
@@ -187,6 +192,10 @@ def test_admin_crea_coordinador_y_le_cambia_el_rol(sesion):
     assert sesion.patch(f"/api/usuarios/{kid}", json={"activo": True}).status_code == 200
     assert sesion.post(f"/api/usuarios/{kid}/clave").status_code == 200
     assert sesion.delete(f"/api/usuarios/{kid}/sesiones").status_code == 200
+    # Y lo elimina: queda en la auditoría con quién lo hizo y ya no sale en la lista
+    assert sesion.delete(f"/api/usuarios/{kid}").json() == {"ok": True}
+    assert db.auditoria.find_one({"accion": "eliminar_usuario", "entidad_id": kid, "uid": 0, "rol": "admin"})
+    assert kid not in {u["id"] for u in sesion.get("/api/usuarios").json()}
 
 
 # ───────────────────────────── Cuenta y sesiones ─────────────────────────────

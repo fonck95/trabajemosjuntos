@@ -2,7 +2,8 @@
 // acciones y asignación; el avance por zona y el detalle de cada usuario. El coordinador ve a todos, pero solo crea y
 // gestiona planilleros y consultores, y no cambia roles: esas acciones no se le muestran (y el servidor las rechaza).
 // `pintarIndicadores` lo usan también «Mi cuenta» y «Mi trabajo». Las cifras de fichas creadas y actualizadas de cada
-// usuario enlazan a Habitantes con esas fichas (la barra «Registradas y modificadas», actividad.js).
+// usuario enlazan a Habitantes con esas fichas (la barra «Registradas y modificadas», actividad.js). «Eliminar» es
+// solo del administrador (`usuarios.eliminar`): lo que el usuario registró sigue a su nombre.
 import { api, ErrorApi, nombreRol, puede } from '../api.js';
 import { url } from '../base.js';
 import { CANALES, ETIQUETAS_CAMPOS, RESULTADOS } from '../modelo.js';
@@ -253,7 +254,7 @@ async function accion(nombre, u) {
     if (nombre === 'editar') return await dialogoUsuario(u);
     if (nombre === 'activar' || nombre === 'desactivar') {
       const activar = nombre === 'activar';
-      if (!await confirmar(activar ? `¿Activar a ${u.usuario}? Podrá volver a ingresar.` : `¿Desactivar a ${u.usuario}? Sus sesiones se cierran en la siguiente acción que haga. No se borra nada.`,
+      if (!await confirmar(activar ? `¿Activar a ${u.usuario}? Podrá volver a ingresar.` : `¿Desactivar a ${u.usuario}? No podrá entrar hasta que lo active de nuevo.`,
         { si: activar ? 'Activar' : 'Desactivar', peligro: !activar })) return false;
       await api.patch(`/api/usuarios/${u.id}`, { activo: activar });
       aviso(activar ? 'Usuario activado' : 'Usuario desactivado');
@@ -282,6 +283,13 @@ async function accion(nombre, u) {
       aviso('Ingresos fallidos borrados');
       return true;
     }
+    if (nombre === 'eliminar') {
+      if (!await confirmar(`¿Eliminar a ${u.usuario}? Ya no podrá entrar. Lo que registró sigue a su nombre. No se puede deshacer.`,
+        { si: 'Eliminar', peligro: true })) return false;
+      await api.del(`/api/usuarios/${u.id}`);
+      aviso('Usuario eliminado');
+      return true;
+    }
   } catch (err) { avisoError(err); }
   return false;
 }
@@ -308,6 +316,7 @@ function botonesAccion(u) {
     ${puede('usuarios.roles') ? html`<button class="btn chico" data-accion="rol" data-id="${u.id}">Cambiar rol</button>` : ''}
     <button class="btn chico" data-accion="sesiones" data-id="${u.id}">Cerrar sesiones</button>
     ${u.bloqueado ? html`<button class="btn chico" data-accion="desbloquear" data-id="${u.id}">Desbloquear</button>` : ''}
+    ${puede('usuarios.eliminar') ? html`<button class="btn chico peligro" data-accion="eliminar" data-id="${u.id}">Eliminar</button>` : ''}
   </div>`;
 }
 
@@ -342,7 +351,7 @@ export async function vistaUsuarios(el, { q }) {
     filas = lista;
     const t = ind.totales;
     montar(el, html`
-      <div class="cabecera"><div><h1>Usuarios</h1><div class="sub">Coordinadores, planilleros y consultores: su trabajo, sus alertas y su asignación. Los usuarios no se borran: se desactivan.</div></div>
+      <div class="cabecera"><div><h1>Usuarios</h1><div class="sub">Coordinadores, planilleros y consultores: su trabajo, sus alertas y su asignación.</div></div>
         <div class="acciones"><button class="btn primario" id="nuevo">Nuevo usuario</button></div></div>
       ${periodoHtml(ind.desde, ind.hasta)}
       <div class="kpis">
@@ -437,7 +446,7 @@ export async function vistaUsuarios(el, { q }) {
 // ───────── Detalle de un usuario ─────────
 
 /** Detalle de un usuario (/usuarios/:id): indicadores con su serie, sesiones, actividad reciente y asignación. */
-export async function vistaUsuario(el, { params, q }) {
+export async function vistaUsuario(el, { params, q, ir }) {
   const id = params[0];
   let desde = q.get('desde') || '';
   let hasta = q.get('hasta') || '';
@@ -505,7 +514,11 @@ export async function vistaUsuario(el, { params, q }) {
 
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-accion]');
-    if (b && u) { if (await accion(b.dataset.accion, u)) pintar(); return; }
+    if (b && u) {
+      const nombre = b.dataset.accion;
+      if (await accion(nombre, u)) { if (nombre === 'eliminar') ir('/usuarios'); else pintar(); }
+      return;
+    }
     const g = e.target.closest('[data-agrupar]');
     if (g) { agrupar = g.dataset.agrupar; recordar(); pintar(); }
   });
