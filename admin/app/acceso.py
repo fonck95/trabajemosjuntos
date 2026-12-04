@@ -138,7 +138,7 @@ VIAS = frozenset({"mcp"})
 def _quien_de_usuario(u: dict | None, uid: int, ip: str | None, via: str | None) -> Quien | None:
     """El `Quien` de un usuario de la base ya leído, o None si está inactivo, borrado o con un rol inválido."""
     rol = (u or {}).get("rol")
-    if not (u or {}).get("activo") or rol not in ROLES_USUARIO:  # inactivo, borrado o rol inválido: falla cerrada
+    if not (u or {}).get("activo") or (u or {}).get("eliminado") or rol not in ROLES_USUARIO:  # falla cerrada
         return None
     asignacion = u.get("asignacion") or {}
     return Quien(uid=uid, usuario=u.get("usuario"), nombre=u.get("nombre"), rol=rol, ip=ip,
@@ -379,9 +379,12 @@ def nombre_h(db: Database, nombre: str | None, clave: bytes | None = None) -> st
     return hmac.new(clave, b"ingreso|" + (nombre or "").strip().lower().encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def cerrar_sesiones(db: Database, uid: int) -> int:
-    """Sube la `version` del usuario (su huella cambia) y borra sus sesiones. Devuelve cuántas había."""
-    db.usuarios.update_one({"_id": uid}, {"$inc": {"version": 1}, "$set": {"actualizado_en": bd.ahora()}})
+def cerrar_sesiones(db: Database, uid: int) -> int | None:
+    """Sube la `version` del usuario (su huella cambia) y borra sus sesiones. Devuelve cuántas había, o None si no
+    existe o se eliminó."""
+    if not db.usuarios.update_one({"_id": uid, "eliminado": {"$ne": True}},
+                                  {"$inc": {"version": 1}, "$set": {"actualizado_en": bd.ahora()}}).matched_count:
+        return None
     return db.sesiones.delete_many({"uid": uid}).deleted_count
 
 

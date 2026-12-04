@@ -47,8 +47,8 @@ def abrir(db: Database, cfg: Any, uid: int, *, via: str = "mcp", ip: str | None 
     if via not in VIAS:
         raise ValueError(f"Vía desconocida: {via!r}")
     if uid:
-        u = db.usuarios.find_one({"_id": uid, "activo": True}, {"usuario": 1, "rol": 1, "version": 1})
-        if not u or u.get("rol") not in ROLES_USUARIO:
+        u = db.usuarios.find_one({"_id": uid, "activo": True}, {"usuario": 1, "rol": 1, "version": 1, "eliminado": 1})
+        if not u or u.get("eliminado") or u.get("rol") not in ROLES_USUARIO:
             raise PermissionError("La cuenta ya no puede abrir sesión")
         usuario, rol, version, firma = u.get("usuario"), u["rol"], u.get("version"), huella_usuario(cfg, u)
     else:

@@ -1245,14 +1245,15 @@ def limpiar_ligados(db: Database, ids: list[int], cedulas: Iterable[str] = ()) -
                                {"$set": {"descripcion": None, "respuesta": None, "suprimido": True}})
 
 
-def vaciar_planillas(db: Database, ids: Iterable[int], huellas: Iterable[str]) -> int:
+def vaciar_planillas(db: Database, ids: Iterable[int], huellas: Iterable[str], vaciar: bool = True) -> int:
     """En la supresión: las filas de las planillas por foto (app/planillas.py) que son de esas personas, por la ficha
     que les tocó al cotejar o cargar (`filas_pid`) o por las huellas de su cédula o de su nombre con un teléfono
     (`huellas.h`, las mismas de `suprimidos`), quedan vacías: lo leído está cifrado con una llave que la base no tiene,
     así que se marcan (`filas_suprimidas`, que `planillas.lectura_de` nunca vuelve a mostrar y la próxima escritura
     deja vacías) y salen de las huellas y de `personas`. La foto, que también la muestra, se borra. Se cambia
-    `actualizada`, así una corrección que estaba en curso no vuelve a escribir la fila. Devuelve cuántas planillas
-    tocó."""
+    `actualizada`, así una corrección que estaba en curso no vuelve a escribir la fila. Con `vaciar=False` (eliminar
+    un registro errado o de prueba) solo suelta la ficha (`filas_pid`, `cargadas` y `personas`): la fila y la foto
+    quedan, y la fila se vuelve a cotejar y a cargar. Devuelve cuántas planillas tocó."""
     ids = sorted({p for p in ids if isinstance(p, int) and not isinstance(p, bool)})
     huellas = set(huellas or ())
     o: list[dict] = []
@@ -1266,13 +1267,17 @@ def vaciar_planillas(db: Database, ids: Iterable[int], huellas: Iterable[str]) -
     for p in db.planillas.find({"$or": o}, {"huellas": 1, "filas_pid": 1, "cargadas": 1}):
         filas = {f["n"] for f in p.get("huellas") or [] if set(f.get("h") or []) & huellas}
         filas |= {int(n) for n, pid in (p.get("filas_pid") or {}).items() if pid in ids and str(n).isdigit()}
-        cambios: dict[str, Any] = {"foto": None, "actualizada": datetime.now(timezone.utc)}
+        cambios: dict[str, Any] = {"foto": None, "actualizada": datetime.now(timezone.utc)} if vaciar else {}
         cambios.update({f"filas_pid.{n}": None for n in filas})
         cambios.update({f"cargadas.{n}.persona_id": None for n, c in (p.get("cargadas") or {}).items()
                         if isinstance(c, dict) and c.get("persona_id") in ids})
-        db.planillas.update_one({"_id": p["_id"]}, {
-            "$set": cambios, "$addToSet": {"filas_suprimidas": {"$each": sorted(filas)}},
-            "$pull": {"huellas": {"n": {"$in": sorted(filas)}}, "personas": {"$in": ids}}})
+        if vaciar:
+            db.planillas.update_one({"_id": p["_id"]}, {
+                "$set": cambios, "$addToSet": {"filas_suprimidas": {"$each": sorted(filas)}},
+                "$pull": {"huellas": {"n": {"$in": sorted(filas)}}, "personas": {"$in": ids}}})
+        else:
+            db.planillas.update_one({"_id": p["_id"]}, {"$pull": {"personas": {"$in": ids}},
+                                                        **({"$set": cambios} if cambios else {})})
         tocadas += 1
     return tocadas
 
@@ -1280,8 +1285,8 @@ def vaciar_planillas(db: Database, ids: Iterable[int], huellas: Iterable[str]) -
 def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None, bloquear: bool = True) -> list[int]:
     """Borra los datos personales de la ficha y de todas las unidas con ella, limpia su rastro en la auditoría y en lo
     ligado (2.6) y deja las huellas (HMAC, sin datos en claro) para que una importación no la vuelva a crear. Con
-    `bloquear=False` (eliminar un registro errado o de prueba) borra lo mismo pero no deja huellas: la persona se puede
-    volver a registrar o importar. Las filas de planillas se vacían solo por la ficha, no por las huellas."""
+    `bloquear=False` (eliminar un registro errado o de prueba) borra lo mismo, pero no deja huellas y de las planillas
+    por foto solo suelta su fila: la persona se puede volver a registrar, importar o cargar desde esa planilla."""
     ids = grupo_fusion(db, pid)
     pares: set[tuple[str, Any]] = set()
     cedulas: set[str] = set()
@@ -1305,9 +1310,10 @@ def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None, bloquear
         db.personas.replace_one({"_id": i}, {**persona_vacia(), "_id": i, "nombre": "SUPRIMIDO", "nombre_norm": "",
                                              "eliminado": True, "actualizado_en": ahora()})
     limpiar_ligados(db, ids, cedulas)
-    vaciar_planillas(db, ids, huellas)
+    vaciar_planillas(db, ids, huellas, vaciar=bloquear)
     # La traza de reuniones también: con ella se sabría en qué reuniones estuvo la persona suprimida
     db.auditoria.update_many({"entidad": "persona", "entidad_id": {"$in": ids}},
                              {"$set": {"detalle": None}, "$unset": {"reuniones": ""}})
-    auditar(db, quien, "suprimir", "persona", pid, {"fichas": len(ids), "bloquear": bool(bloquear)}, ip)
+    # Solo la supresión (Ley 1581) cuenta como tal; eliminar un registro errado o de prueba se audita aparte
+    auditar(db, quien, "suprimir" if bloquear else "eliminar_persona", "persona", pid, {"fichas": len(ids)}, ip)
     return ids
