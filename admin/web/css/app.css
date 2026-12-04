@@ -970,7 +970,7 @@ dialog .cab .cerrar-dialogo svg { width: 20px; height: 20px; }
 /* Sin pie, lo último es el cuerpo: deja el margen de la barra de inicio del iPhone */
 @media (max-width: 640px) { dialog.sin-pie .cuerpo { padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
 
-/* Ficha (P6): en el celular «Unir» y «Suprimir» van en el menú ⋯ de la cabecera; las acciones que no caben en la barra
+/* Ficha (P6): en el celular «Unir» y «Eliminar» van en el menú ⋯ de la cabecera; las acciones que no caben en la barra
    de abajo, en «Más» (ficha.js las mide) */
 .cabecera .mas-ficha { display: none; }
 @media (max-width: 640px) {

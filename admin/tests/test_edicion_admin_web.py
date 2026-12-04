@@ -2,10 +2,11 @@
 
 * ✕ junto a una cédula anterior la quita (POST con la cédula en el cuerpo, no en la dirección).
 * Cambiar o borrar la cédula no pide motivo; la de alguien que pidió la supresión se usa tras una sola confirmación
-  (se reintenta con `forzar_suprimida`); la de otra ficha ofrece «Abrir esa ficha» y «Unir con esa ficha».
+  (se reintenta con `forzar_suprimida` y registra su «Sí autoriza»); la de otra ficha ofrece «Abrir esa ficha» y «Unir
+  con esa ficha».
 * «Ver valores» muestra los datos sensibles; «Borrar el dato» los borra (null); un campo propio inactivo con valor se
   ve y se vacía; la autorización deja marcar las categorías sensibles.
-* «Corregir número» en el menú del teléfono; la situación y «Pedir actualización» desde la tarjeta «Seguimiento».
+* «Corregir número» en el menú del teléfono (los dos números en el cuerpo); la situación y «Pedir actualización» desde la tarjeta «Seguimiento».
 * «Eliminar» abre un solo diálogo con dos salidas; «Eliminar (registro errado o de prueba)» manda `?bloquear=0` y
   vuelve a Habitantes.
 * El planillero no ve nada de eso.
@@ -247,7 +248,8 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
     assert v["motivo_visible"] is True
     assert "pidió borrar sus datos" in v["confirmacion"]
     assert p[2][2] == {"cedula": "90000555", "base": {"cedula": "90000999"}}
-    assert p[3][2] == {"cedula": "90000555", "base": {"cedula": "90000999"}, "forzar_suprimida": True}
+    assert p[3][2] == {"cedula": "90000555", "base": {"cedula": "90000999"}, "forzar_suprimida": True,
+                       "consentimiento": "si"}
     # Borrarla: null y sin motivo
     assert p[4][2] == {"cedula": None, "base": {"cedula": "90000555"}}
     assert v["cedula_borrada"] == ""
@@ -256,7 +258,8 @@ def test_edicion_sin_restricciones_de_a_y_k(panel_sin_base, tmp_path, rol, permi
     assert p[5][2] == {"cedula": "90000777", "base": {"cedula": None}}
     assert p[6] == ("POST", "/api/personas/9/fusionar", {"con_id": 12})
     assert v["cedula_unida"] == "90000777"
-    assert p[7] == ("POST", "/api/personas/9/telefonos/3001112233/corregir", {"numero": "300 111 2244"})
+    # Los dos números van en el cuerpo, no en la dirección
+    assert p[7] == ("POST", "/api/personas/9/telefonos/corregir", {"anterior": "3001112233", "numero": "300 111 2244"})
     assert p[8] == ("POST", "/api/personas/9/situacion", {"estado": "no_reside", "confirmar": True})
     assert "Ya no vive en Yondó" in v["situacion"]
     assert p[9] == ("POST", "/api/personas/9/actualizacion", {"pedir": True, "nota": "Confirmar la dirección"})

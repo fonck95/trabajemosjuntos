@@ -240,7 +240,7 @@ export async function vistaFicha(el, { params, ir }) {
                 <div class="registrar-autorizacion">${camposAutorizacion(cat, { obligatoria: false, estados: adm ? ['si', 'no', 'revocada', 'pendiente'] : ['si', 'no', 'revocada'], sensibles: adm && cat.sensibles_activos ? SENSIBLES : null })}
                   <button type="button" class="btn oscuro" data-registrar-autorizacion>Registrar autorización</button></div>
               </details>
-              ${cat.sensibles_activos ? bloqueSensibles() : ''}
+              ${cat.sensibles_activos || (adm && (p.sensibles_registrados || []).length) ? bloqueSensibles() : ''}
               <details class="bloque" data-bloque="necesidades" ${abierto('necesidades') ? 'open' : ''}><summary>Necesidades, intereses y roles</summary>
                 ${Object.entries(grupos).map(([g, t]) => {
                   const ets = (cat.etiquetas || []).filter((e) => e.grupo === g);
@@ -481,13 +481,15 @@ export async function vistaFicha(el, { params, ir }) {
 
   // Datos sensibles: solo con el ajuste activo y la autorización de esa categoría; los valores no vienen en la ficha.
   // A y K borran un valor guardado («Borrar el dato»), esté o no autorizada la categoría. Las categorías se autorizan
-  // al registrar la autorización (casillas «Datos sensibles», solo A y K)
+  // al registrar la autorización (casillas «Datos sensibles», solo A y K). Con el ajuste apagado, A y K solo ven los
+  // guardados: «Ver valores» y «Borrar el dato»
   function bloqueSensibles() {
-    const autorizadas = p.sensibles_autorizados || [];
+    const activos = !!cat.sensibles_activos;
+    const autorizadas = activos ? p.sensibles_autorizados || [] : [];
     const registrados = p.sensibles_registrados || [];
     return html`<details class="bloque" data-bloque="sensibles"><summary>Datos sensibles</summary>
-      <p class="sec">Solo con autorización expresa del titular para cada categoría. Los valores no se muestran en la ficha.</p>
-      <div class="form">${Object.entries(SENSIBLES).map(([k, s]) => {
+      <p class="sec">${activos ? 'Solo con autorización expresa del titular para cada categoría. Los valores no se muestran en la ficha.' : 'Desactivados: solo puede ver o borrar los guardados.'}</p>
+      <div class="form">${Object.entries(SENSIBLES).filter(([k]) => activos || registrados.includes(k)).map(([k, s]) => {
         const autorizada = autorizadas.includes(k), borrar = adm && registrados.includes(k);
         return html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>
         <select name="sens_${k}" ${(autorizada || borrar) && ed('sensibles') ? '' : 'disabled'}><option value="">${autorizada || borrar ? 'Sin cambio' : 'Sin autorización'}</option>${autorizada ? s.valores.map((x) => html`<option>${x}</option>`) : ''}${borrar ? html`<option value="-">Borrar el dato</option>` : ''}</select></label>`;
@@ -691,7 +693,8 @@ export async function vistaFicha(el, { params, ir }) {
       const b = $('#g-corregir', d);
       b.disabled = true;
       try {
-        p = await api.post(`/api/personas/${id}/telefonos/${encodeURIComponent(numero)}/corregir`, { numero: f.numero.value.trim() });
+        // Los dos números van en el cuerpo, no en la dirección (queda en los registros del servidor)
+        p = await api.post(`/api/personas/${id}/telefonos/corregir`, { anterior: numero, numero: f.numero.value.trim() });
         cerrar(); aviso('Número corregido'); pintar();
       } catch (err) { avisoError(err); b.disabled = false; }
     };
@@ -1115,12 +1118,14 @@ export async function vistaFicha(el, { params, ir }) {
         aviso('Se conservaron los datos actuales');
         return false;
       }
-      // A y K: la cédula de otra ficha abre esa ficha o une las dos; la de alguien que pidió la supresión se usa solo
-      // si lo confirman (el titular volvió a autorizar)
+      // A y K: la cédula de otra ficha abre esa ficha o une las dos; la anterior de otra ficha las une o, si es otra
+      // persona, la toma; la de alguien que pidió la supresión se usa solo si lo confirman, y la confirmación registra
+      // su nueva autorización («Sí autoriza»)
       if (adm && err instanceof ErrorApi && err.codigo === 'cedula_ocupada' && err.detalle?.id) return cedulaDeOtra(err.detalle, cuerpo);
+      if (adm && err instanceof ErrorApi && err.codigo === 'cedula_anterior_de_otra' && err.detalle?.id && !cuerpo.tomar_anterior) return cedulaDeOtra(err.detalle, cuerpo, true);
       if (adm && err instanceof ErrorApi && err.codigo === 'suprimida' && !cuerpo.forzar_suprimida) {
-        if (!await confirmar('Esta cédula es de una persona que pidió borrar sus datos (Ley 1581). Úsela solo si el titular volvió a autorizar. ¿Guardar?', { si: 'Guardar', peligro: true })) return false;
-        return guardarCambios({ ...cuerpo, forzar_suprimida: true });
+        if (!await confirmar('Esta persona pidió borrar sus datos (Ley 1581). Úsela solo si volvió a autorizar: al guardar queda registrado su «Sí autoriza».', { si: 'Sí autoriza: guardar', peligro: true })) return false;
+        return guardarCambios({ ...cuerpo, forzar_suprimida: true, consentimiento: 'si' });
       }
       if (err instanceof ErrorApi && err.codigo === 'cedula_ocupada' && err.detalle?.id) aviso(`${err.message} (ficha ${err.detalle.id}${err.detalle.nombre ? ', ' + err.detalle.nombre : ''})`, 'error', 8000);
       else if (err instanceof ErrorApi && err.codigo === 'no_contactable') aviso(mensajeNoContactable(err), 'error', 8000);
@@ -1132,21 +1137,24 @@ export async function vistaFicha(el, { params, ir }) {
 
   // La cédula escrita es la actual de otra ficha: «Abrir esa ficha» o, si esta no tiene cédula (dos cédulas distintas
   // no se unen), «Unir con esa ficha»: esta conserva sus datos y recibe la cédula y lo que le falte. Lo demás que se
-  // estaba guardando se guarda después de unir
-  async function cedulaDeOtra(o, cuerpo) {
+  // estaba guardando se guarda después de unir. Si es una cédula anterior de la otra ficha (`anterior`), en lugar de
+  // abrirla se puede tomar: «Es otra persona: tomarla» reenvía lo mismo con `tomar_anterior`
+  async function cedulaDeOtra(o, cuerpo, anterior = false) {
     const unible = !p.cedula;
     const { el: d, cerrar, listo } = dialogo({
       titulo: 'Cédula de otra ficha',
-      cuerpo: html`<p style="margin-top:0">Esa cédula ya es de <b>${o.nombre || 'otra persona'}</b>${o.lugar ? ` (${titulo(o.lugar)})` : ''}, ficha ${o.id}.</p>
+      cuerpo: html`<p style="margin-top:0">Esa cédula ${anterior ? 'es una anterior' : 'ya es'} de <b>${o.nombre || 'otra persona'}</b>${o.lugar ? ` (${titulo(o.lugar)})` : ''}, ficha ${o.id}.</p>
         ${unible ? html`<p class="sec">Si es la misma persona, una las dos fichas.</p>` : ''}`,
-      pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn" data-abrir-otra>Abrir esa ficha</button>${unible ? html`<button class="btn oscuro" data-unir-otra>Unir con esa ficha</button>` : ''}`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button>${anterior ? '' : html`<button class="btn" data-abrir-otra>Abrir esa ficha</button>`}${unible ? html`<button class="btn oscuro" data-unir-otra>Unir con esa ficha</button>` : ''}${anterior ? html`<button class="btn" data-tomar-otra>Es otra persona: tomarla</button>` : ''}`,
     });
     d.addEventListener('click', (e) => {
       if (e.target.closest('[data-abrir-otra]')) cerrar('abrir');
       else if (e.target.closest('[data-unir-otra]')) cerrar('unir');
+      else if (e.target.closest('[data-tomar-otra]')) cerrar('tomar');
     });
     const que = await listo;
     if (que === 'abrir') { ir(`/personas/${o.id}`); return false; }
+    if (que === 'tomar') return guardarCambios({ ...cuerpo, tomar_anterior: true });
     if (que !== 'unir') return false;
     try {
       p = await api.post(`/api/personas/${id}/fusionar`, { con_id: Number(o.id) });
@@ -1154,7 +1162,7 @@ export async function vistaFicha(el, { params, ir }) {
       refrescarInsignias();
     } catch (err) { avisoError(err); return false; }
     const resto = { ...cuerpo, base: { ...(cuerpo.base || {}) } };
-    for (const k of ['cedula', 'motivo_cambio_cedula', 'forzar_suprimida']) { delete resto[k]; delete resto.base[k]; }
+    for (const k of ['cedula', 'motivo_cambio_cedula', 'forzar_suprimida', 'tomar_anterior']) { delete resto[k]; delete resto.base[k]; }
     if (!Object.keys(resto.base).length) delete resto.base;
     if (Object.keys(resto).some((k) => k !== 'base')) return guardarCambios(resto);
     pintar({ conservar: false });

@@ -306,8 +306,12 @@ class PersonaIn(BaseModel):
     etiquetas_base: list[int] | None = Field(None, max_length=200)
     extra: dict[str, Any] | None = None
     base: dict[str, Any] | None = None
-    # A y K: usar la cédula de alguien que pidió la supresión, si el titular volvió a autorizar (la ficha queda en «sí»)
+    # A y K: usar la cédula de alguien que pidió la supresión; la misma petición registra que el titular volvió a
+    # autorizar (`consentimiento: "si"`), como en el alta
     forzar_suprimida: bool | None = None
+    # A y K: tomar la cédula que otra ficha tiene como anterior porque es otra persona (sin esto, 409
+    # `cedula_anterior_de_otra`: pueden ser la misma y unirse). El asistente nunca lo manda
+    tomar_anterior: bool | None = None
 
     @field_validator("fecha_nacimiento", "consentimiento_fecha")
     @classmethod
@@ -396,19 +400,30 @@ def numeros(texto: Any) -> list[str]:
 
 # ───────────────────────────── Cédula ─────────────────────────────
 
-def cedula_ocupada(db: Database, c: str | None, pid: int | None = None, anteriores: bool = True) -> None:
-    """409 `cedula_ocupada` si la cédula es de otra ficha activa (también como cédula anterior, salvo `anteriores=False`:
-    A y K al editar, que se la quitan a la otra con `liberar_cedula_anterior`)."""
-    if not c:
-        return
-    o = [{"cedula": c}, {"cedulas_anteriores": c}] if anteriores else [{"cedula": c}]
-    otro = db.personas.find_one({"$or": o, **bd.ACTIVA, "_id": {"$ne": pid}},
+def _cedula_de_otra(db: Database, filtro: dict, pid: int | None, codigo: str, mensaje: str) -> None:
+    """409 `codigo` con el id, el nombre y el lugar de otra ficha activa que cumpla `filtro`, si la hay."""
+    otro = db.personas.find_one({**filtro, **bd.ACTIVA, "_id": {"$ne": pid}},
                                 {"nombre": 1, "lugar_id": 1, "lugar_texto": 1})
     if otro:
         lg = db.lugares.find_one({"_id": otro.get("lugar_id")}, {"nombre": 1}) if otro.get("lugar_id") else None
-        raise HTTPException(409, {"mensaje": f"La cédula ya pertenece a {otro['nombre']}", "codigo": "cedula_ocupada",
+        raise HTTPException(409, {"mensaje": f"{mensaje} {otro['nombre']}", "codigo": codigo,
                                   "id": otro["_id"], "nombre": otro["nombre"],
                                   "lugar": (lg or {}).get("nombre") or otro.get("lugar_texto")})
+
+
+def cedula_ocupada(db: Database, c: str | None, pid: int | None = None, anteriores: bool = True) -> None:
+    """409 `cedula_ocupada` si la cédula es de otra ficha activa (también como cédula anterior, salvo
+    `anteriores=False`: A y K al editar, que reciben `cedula_anterior_de_otra`)."""
+    if c:
+        o = [{"cedula": c}, {"cedulas_anteriores": c}] if anteriores else [{"cedula": c}]
+        _cedula_de_otra(db, {"$or": o}, pid, "cedula_ocupada", "La cédula ya pertenece a")
+
+
+def cedula_anterior_de_otra(db: Database, c: str | None, pid: int) -> None:
+    """409 `cedula_anterior_de_otra` si otra ficha activa tiene la cédula como anterior: A y K eligen unir las dos
+    fichas o, si es otra persona, tomarla (`tomar_anterior`)."""
+    if c:
+        _cedula_de_otra(db, {"cedulas_anteriores": c}, pid, "cedula_anterior_de_otra", "Esa cédula es una anterior de")
 
 
 def es_suprimida(db: Database, cedula: str | None = None, nombre: str | None = None, telefonos: list[str] = ()) -> bool:
@@ -428,14 +443,22 @@ MOTIVO_ADMIN = "Corrección del administrador"
 
 
 def etapa_sin_anterior(cedula: str) -> dict:
-    """Saca una cédula de `cedulas_anteriores` (conserva el orden de las demás)."""
-    return {"$set": {"cedulas_anteriores": {"$filter": {"input": {"$ifNull": ["$cedulas_anteriores", []]}, "as": "c",
-                                                        "cond": {"$ne": ["$$c", _lit(cedula)]}}}}}
+    """Saca una cédula de `cedulas_anteriores` (conserva el orden de las demás) y la desliga de los registros de
+    `origen` (su `cedula` y su `clave`, que en una fila con cédula es la cédula): la supresión de la ficha ya no la
+    cuenta como suya (`bd.cedulas_de`) y una importación ya no lleva esa fila a esta ficha (`por_llave`)."""
+    c = _lit(cedula)
+    sin = {k: {"$cond": [{"$eq": [f"$$o.{k}", c]}, None, f"$$o.{k}"]} for k in ("cedula", "clave")}
+    return {"$set": {
+        "cedulas_anteriores": {"$filter": {"input": {"$ifNull": ["$cedulas_anteriores", []]}, "as": "x",
+                                           "cond": {"$ne": ["$$x", c]}}},
+        "origen": {"$cond": [{"$isArray": "$origen"}, {"$map": {"input": "$origen", "as": "o",
+                                                                "in": {"$mergeObjects": ["$$o", sin]}}}, "$$REMOVE"]}}}
 
 
 def liberar_cedula_anterior(db: Database, quien: Quien, cedula: str, pid: int) -> list[int]:
-    """A y K le pusieron a la ficha `pid` una cédula que otras fichas activas tenían como anterior (una digitación
-    vieja): deja de ser anterior en esas fichas, cada una con su auditoría (enmascarada). Devuelve sus ids."""
+    """A y K le pusieron a la ficha `pid` una cédula que otras fichas activas tenían como anterior y eligieron tomarla
+    (`tomar_anterior`: es otra persona): deja de ser anterior en esas fichas, cada una con su auditoría (enmascarada).
+    Devuelve sus ids."""
     ids = [o["_id"] for o in db.personas.find({"cedulas_anteriores": cedula, **bd.ACTIVA, "_id": {"$ne": pid}},
                                               {"_id": 1})]
     for o in ids:
@@ -1038,24 +1061,28 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
             if actual and not motivo and not adm:
                 raise HTTPException(422, "Escriba el motivo del cambio de cédula")
             # La cédula actual de otra ficha activa: 409 para todos (son personas distintas o hay que unirlas). Una que
-            # otra ficha solo tiene como anterior: A y K la toman (deja de ser anterior allá, `liberar_cedula_anterior`)
+            # otra ficha solo tiene como anterior: A y K eligen unirlas (409 `cedula_anterior_de_otra`) o, si es otra
+            # persona, tomarla (`tomar_anterior`: deja de ser anterior allá, `liberar_cedula_anterior`)
             cedula_ocupada(db, nueva, pid, anteriores=not adm)
+            if adm and not body.tomar_anterior:
+                cedula_anterior_de_otra(db, nueva, pid)
             if nueva and es_suprimida(db, nueva):
-                # Quien pidió la supresión no vuelve a entrar, salvo que A o K lo fuercen y el titular haya vuelto a
-                # autorizar (la ficha ya está en «sí» o lo registra esta misma petición), como en el alta
-                autoriza = antes.get("consentimiento") == "si" or datos.get("consentimiento") == "si"
+                # Quien pidió la supresión no vuelve a entrar, salvo que A o K lo fuercen y esta misma petición registre
+                # que el titular volvió a autorizar (un «sí» de antes de la supresión no vale), como en el alta
                 if not (adm and body.forzar_suprimida):
                     raise HTTPException(409, dict(SUPRIMIDA))
-                if not autoriza:
-                    raise HTTPException(422, "Antes registre la autorización del titular («Sí autoriza»)")
+                if datos.get("consentimiento") != "si":
+                    raise HTTPException(422, "Registre la nueva autorización del titular («Sí autoriza»)")
                 diff["suprimida_forzada"] = True
             sets["cedula"] = _lit(nueva)
             sets["cedula_origen"] = _lit("panel" if nueva else None)
+            # La de antes pasa a anteriores; la nueva, si era una anterior de esta misma ficha, deja de serlo (también
+            # cuando la ficha no tenía cédula)
+            sets["cedulas_anteriores"] = {"$setDifference": [
+                {"$setUnion": [{"$ifNull": ["$cedulas_anteriores", []]}, [actual] if actual else []]},
+                _lit([nueva] if nueva else [])]}
             if actual:
                 candidatos.append(_alterno_viejo("cedula", nueva, ts, quien.uid))
-                # La de antes pasa a anteriores; la nueva, si era una anterior de esta misma ficha, deja de serlo
-                sets["cedulas_anteriores"] = {"$setDifference": [
-                    {"$setUnion": [{"$ifNull": ["$cedulas_anteriores", []]}, [actual]]}, _lit([nueva] if nueva else [])]}
                 condiciones.append({"cedula": actual})
             else:
                 condiciones.append({"cedula": {"$in": [None, ""]}})
@@ -1218,7 +1245,8 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     if "consentimiento" in datos and datos["consentimiento"] is not None:
         estado = datos["consentimiento"]
         detalles = any(datos.get(k) for k in ("consentimiento_medio", "consentimiento_canales", "evidencia"))
-        if estado != (antes.get("consentimiento") or "pendiente") or detalles:
+        # La cédula de quien pidió la supresión: el «sí» es un evento nuevo aunque la ficha ya estuviera en «sí»
+        if estado != (antes.get("consentimiento") or "pendiente") or detalles or diff.get("suprimida_forzada"):
             evento = validar_autorizacion(db, AutorizacionIn(
                 estado=estado, medio=datos.get("consentimiento_medio"), canales=datos.get("consentimiento_canales") or [],
                 evidencia=datos.get("evidencia"), mayor_declarado=bool(datos.get("mayor_declarado")),
@@ -1260,7 +1288,7 @@ def editar(pid: int, body: PersonaIn, modo: Literal["completar"] | None = None, 
     if "direccion" in diff or "lugar_id" in diff:
         georreferenciar_y_punto(db, [pid])
     if "cedula" in diff:
-        if adm and despues.get("cedula"):
+        if adm and body.tomar_anterior and despues.get("cedula"):
             liberar_cedula_anterior(db, quien, despues["cedula"], pid)
         bd.cerrar_coincidencias_imposibles(db, [pid])
     if hubo:
@@ -1698,6 +1726,7 @@ def retirar_telefono(pid: int, numero: str, db: Database = Depends(obtener_db),
 
 
 class CorreccionTelefonoIn(BaseModel):
+    anterior: str = Field(..., min_length=7, max_length=40)  # el mal escrito, tal como está en la ficha
     numero: str = Field(..., min_length=7, max_length=40)
 
 
@@ -1719,11 +1748,13 @@ def expr_corregir_telefono(viejo: str, nuevo: str, quien: Quien) -> list[dict]:
         modelo.ETAPA_DERIVAR_TELEFONOS]
 
 
-@r.post("/personas/{pid}/telefonos/{numero}/corregir")
-def corregir_telefono(pid: int, numero: str, body: CorreccionTelefonoIn, db: Database = Depends(obtener_db),
+@r.post("/personas/{pid}/telefonos/corregir")
+def corregir_telefono(pid: int, body: CorreccionTelefonoIn, db: Database = Depends(obtener_db),
                       quien: Quien = Depends(requiere("admin"))):
     """A y K corrigen los dígitos de un número mal escrito (`expr_corregir_telefono`). El formato se valida como
-    siempre; un número que ya está en la ficha se maneja desde su menú (409)."""
+    siempre; un número que ya está en la ficha se maneja desde su menú (409). Los dos números van en el cuerpo, no en
+    la ruta: la ruta queda en los registros del borde de Railway."""
+    numero = body.anterior.strip()
     p = proyeccion.persona_activa(db, pid)
     if not _tiene_numero(p, numero):
         raise HTTPException(404, "Ese número no está en la ficha")
