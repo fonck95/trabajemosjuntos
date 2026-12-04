@@ -213,16 +213,22 @@ def _valor_seguro(campo: str, v: Any) -> Any:
     return "(oculto)"
 
 
+# Los 409 con la cédula de otra ficha (la actual o una anterior suya): al modelo, solo el id de esa ficha. La anterior
+# de otra ficha solo la toma la persona del equipo en el panel (`tomar_anterior`, que el asistente nunca manda)
+CODIGOS_CEDULA_DE_OTRA = {"cedula_ocupada": "La cédula ya pertenece a otra ficha activa",
+                          "cedula_anterior_de_otra": "La cédula es una anterior de otra ficha activa"}
+
+
 def _seguro(e: ErrorHerramienta) -> ErrorHerramienta:
     """El error de la API sin datos personales que el modelo no recibiría por las lecturas: el 409 de cédula ocupada
     trae el nombre y el lugar de otra persona; el de «cambiada», los valores completos actuales (con la cédula y los
     teléfonos para A y K); el de parecidas, filas sin minimizar."""
     d = e.detalle if isinstance(e.detalle, dict) else None
     mensaje, codigo, detalle = e.mensaje, e.codigo, None
-    if codigo == "cedula_ocupada":
+    if codigo in CODIGOS_CEDULA_DE_OTRA:
         otro = d.get("id") if d else None
         otro = otro if isinstance(otro, int) and not isinstance(otro, bool) else None
-        mensaje = ("La cédula ya pertenece a otra ficha activa" + (f" (#{otro})" if otro else "")
+        mensaje = (CODIGOS_CEDULA_DE_OTRA[codigo] + (f" (#{otro})" if otro else "")
                    + ": revise si es la misma persona antes de seguir.")
         detalle = {"id": otro} if otro else None
     elif codigo == "cambiada" and d:
@@ -254,7 +260,7 @@ def _no_autorizo(db: Any, pid: int) -> bool:
 async def _sin_quien_no_autorizo(ctx: Contexto, e: ErrorHerramienta) -> ErrorHerramienta:
     """`e` (ya pasado por `_seguro`) sin el número de la ficha de quien no autorizó: con él y ver_persona, el modelo
     sabría que esa cédula es de esa persona (una búsqueda por el número ya no la trae)."""
-    otro = e.detalle.get("id") if e.codigo == "cedula_ocupada" and isinstance(e.detalle, dict) else None
+    otro = e.detalle.get("id") if e.codigo in CODIGOS_CEDULA_DE_OTRA and isinstance(e.detalle, dict) else None
     if isinstance(otro, int) and await run_in_threadpool(_no_autorizo, ctx.db, otro):
         return ErrorHerramienta(CEDULA_DE_QUIEN_NO_AUTORIZO, e.codigo, estado=e.estado, fatal=e.fatal)
     return e

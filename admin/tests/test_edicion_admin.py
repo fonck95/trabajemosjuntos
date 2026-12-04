@@ -1,18 +1,26 @@
 """El administrador y el coordinador editan cualquier dato de un habitante y lo eliminan (pedido del administrador):
 
 * Cambian o borran una cédula sin motivo (la auditoría dice «Corrección del administrador»), quitan una cédula anterior
-  que no era de la persona, toman una cédula que otra ficha solo tenía como anterior y usan la de alguien que pidió la
-  supresión si lo fuerzan y el titular volvió a autorizar. La cédula actual de otra ficha activa sigue en 409.
-* Corrigen los dígitos de un número: el correcto toma su lugar y el mal escrito queda retirado (una importación no lo
-  reactiva). El formato se sigue validando.
+  que no era de la persona, toman una cédula que otra ficha solo tenía como anterior si lo eligen (`tomar_anterior`;
+  sin él, 409 `cedula_anterior_de_otra` para unirlas) y usan la de alguien que pidió la supresión si lo fuerzan y la
+  misma petición registra la nueva autorización. La cédula actual de otra ficha activa sigue en 409. Una anterior que
+  quitan o que toma otra ficha se desliga también de su `origen`: la importación y la supresión ya no la usan.
+* Corrigen los dígitos de un número (los dos números en el cuerpo, nunca en la ruta): el correcto toma su lugar y el
+  mal escrito queda retirado (una importación no lo reactiva). El formato se sigue validando.
 * Corrigen y vacían los valores de un campo propio inactivo y borran un dato sensible aun sin autorización.
 * Eliminan sin bloquear (registro errado o de prueba): se borra lo mismo que en la supresión, sin huellas.
 
 P y C siguen con sus reglas. Solo datos inventados."""
 import json
 
+import ayudas_agente as aa
+import pytest
 from app import modelo
-from ayudas_g3 import coordinador, persona
+from app.agente.herramientas import personas as hp
+from app.agente.herramientas.base import ErrorHerramienta
+from app.api.personas import es_suprimida
+from ayudas_g1 import cedula, importar
+from ayudas_g3 import autorizada, coordinador, persona
 
 
 def _nums(f):
@@ -41,6 +49,12 @@ def test_a_y_k_cambian_y_borran_la_cedula_sin_motivo(sesion, como):
     # Volver a una cédula anterior de la misma ficha la saca de las anteriores
     f = sesion.patch(f"/api/personas/{pid}", json={"cedula": "96000111"}).json()
     assert f["cedula"] == "96000111" and set(f["cedulas_anteriores"]) == {"96000222", "96000333"}
+    # También si la ficha había quedado sin cédula: borrarla y volver a escribirla no la deja a la vez como anterior
+    f = sesion.patch(f"/api/personas/{pid}", json={"cedula": None}).json()
+    assert f["cedula"] is None and "96000111" in f["cedulas_anteriores"]
+    f = sesion.patch(f"/api/personas/{pid}", json={"cedula": "96000111"}).json()
+    assert f["cedula"] == "96000111" and set(f["cedulas_anteriores"]) == {"96000222", "96000333"}
+    assert set(db.personas.find_one({"_id": pid})["cedulas_anteriores"]) == {"96000222", "96000333"}
     # P sigue sin cambiarla (403) ni puede mandar el motivo
     p = como("planillero")
     r = p.patch(f"/api/personas/{pid}", json={"cedula": None})
@@ -75,13 +89,23 @@ def test_quitar_una_cedula_anterior(sesion, como):
 
 def test_a_toma_la_cedula_que_otra_ficha_tenia_como_anterior(sesion, como):
     db = sesion.app.state.db
-    vieja = persona(db, nombre="DIONISIA INVENTADA DIGITO", cedula="96002111", cedulas_anteriores=["96002999"])
+    vieja = persona(db, nombre="DIONISIA INVENTADA DIGITO", cedula="96002111", cedulas_anteriores=["96002999"],
+                    lugar_texto="VEREDA INVENTADA")
     duena = persona(db, nombre="EDELMIRA INVENTADA DUENA")
-    # P sigue con el 409
-    r = como("planillero").patch(f"/api/personas/{duena}", json={"cedula": "96002999"})
+    # P sigue con el 409 de siempre, aunque mande el indicador
+    r = como("planillero").patch(f"/api/personas/{duena}", json={"cedula": "96002999", "tomar_anterior": True})
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "cedula_ocupada"
-    # A la toma: deja de ser anterior en la otra ficha, con su auditoría (enmascarada)
-    r = sesion.patch(f"/api/personas/{duena}", json={"cedula": "96002999"})
+    # A y K, sin elegir: 409 propio con la otra ficha (pueden ser la misma persona) y nada cambia
+    for cli in (sesion, coordinador(sesion.app, db)):
+        r = cli.patch(f"/api/personas/{duena}", json={"cedula": "96002999"})
+        d = r.json()["detail"]
+        assert r.status_code == 409 and d["codigo"] == "cedula_anterior_de_otra", r.text
+        assert (d["id"], d["nombre"], d["lugar"]) == (vieja, "DIONISIA INVENTADA DIGITO", "VEREDA INVENTADA")
+    assert db.personas.find_one({"_id": vieja})["cedulas_anteriores"] == ["96002999"]
+    assert not db.personas.find_one({"_id": duena}).get("cedula")
+    assert db.auditoria.count_documents({"accion": "quitar_cedula_anterior", "entidad_id": vieja}) == 0
+    # «Es otra persona: tomarla»: deja de ser anterior en la otra ficha, con su auditoría (enmascarada)
+    r = sesion.patch(f"/api/personas/{duena}", json={"cedula": "96002999", "tomar_anterior": True})
     assert r.status_code == 200, r.text
     assert r.json()["cedula"] == "96002999"
     assert db.personas.find_one({"_id": vieja})["cedulas_anteriores"] == []
@@ -89,9 +113,84 @@ def test_a_toma_la_cedula_que_otra_ficha_tenia_como_anterior(sesion, como):
     assert a and "96002999" not in a["detalle"] and json.loads(a["detalle"])["paso_a"] == duena
     # La cédula actual de otra ficha activa sigue en 409, también para A (son personas distintas o hay que unirlas)
     otra = persona(db, nombre="FELICIANA INVENTADA OTRA")
-    r = sesion.patch(f"/api/personas/{otra}", json={"cedula": "96002111"})
+    r = sesion.patch(f"/api/personas/{otra}", json={"cedula": "96002111", "tomar_anterior": True})
     d = r.json()["detail"]
     assert r.status_code == 409 and d["codigo"] == "cedula_ocupada" and d["id"] == vieja and d["nombre"]
+
+
+def test_la_anterior_de_otra_ficha_deja_unir_un_duplicado(sesion):
+    """B tuvo una TI (ahora anterior) y sacó la CC; C es su duplicado sin cédula, con una coincidencia pendiente. A
+    escribe la TI en C: el 409 no toca nada, la coincidencia sigue pendiente y las dos fichas se pueden unir."""
+    db = sesion.app.state.db
+    b = persona(db, nombre="JUAN INVENTADO DUPLICADO", cedula="97100222", cedulas_anteriores=["97100999"])
+    c = persona(db, nombre="JUAN INVENTADO DUPLICADO")
+    db.coincidencias.insert_one({"_id": 1, "persona_id": b, "candidato_id": c, "estado": "pendiente", "puntaje": 0.9})
+    r = sesion.patch(f"/api/personas/{c}", json={"cedula": "97100999"})
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "cedula_anterior_de_otra"
+    assert r.json()["detail"]["id"] == b
+    assert db.coincidencias.find_one({"_id": 1})["estado"] == "pendiente"
+    assert db.personas.find_one({"_id": b})["cedulas_anteriores"] == ["97100999"]
+    # «Unir con esa ficha»
+    r = sesion.post(f"/api/personas/{c}/fusionar", json={"con_id": b})
+    assert r.status_code == 200, r.text
+
+
+def test_el_asistente_no_toma_la_anterior_de_otra_ficha(sesion):
+    """editar_persona nunca manda `tomar_anterior`: recibe el 409 sin el nombre ni el lugar de la otra ficha."""
+    db = sesion.app.state.db
+    b = persona(db, nombre="TIMOTEA INVENTADA ANTERIOR", cedula="97200222", cedulas_anteriores=["97200999"],
+                lugar_texto="VEREDA INVENTADA")
+    autorizada(db, b)
+    c = persona(db, nombre="URSULINA INVENTADA SIN CEDULA")
+    autorizada(db, c)
+    herramienta = next(h for h in hp.HERRAMIENTAS if h.nombre == "editar_persona")
+    ctx = aa.contexto(sesion.app, sesion)
+    with pytest.raises(ErrorHerramienta) as e:
+        aa.correr(sesion, aa.ejecutar, herramienta, ctx, {"persona_id": c, "modo": "reemplazar",
+                                                         "cambios": {"cedula": "97200999"}})
+    texto = e.value.para_modelo()
+    assert e.value.codigo == "cedula_anterior_de_otra" and e.value.detalle == {"id": b}
+    assert "TIMOTEA" not in texto and "VEREDA" not in texto and "97200999" not in texto
+    assert db.personas.find_one({"_id": b})["cedulas_anteriores"] == ["97200999"]
+    assert not db.personas.find_one({"_id": c}).get("cedula")
+
+
+def test_la_anterior_quitada_o_tomada_se_desliga_del_origen(sesion, tmp_path):
+    """Una anterior que llegó por la base «cedulas» queda también en el `origen` de la ficha. Al tomarla otra ficha (o
+    al quitarla con ✕) se desliga de ese origen: la importación lleva la fila a la dueña y suprimir la ficha vieja no
+    deja la huella de una cédula que hoy es de otra persona."""
+    db = sesion.app.state.db
+    x, y = "96009111", "96009222"
+    importar(db, tmp_path, cedulas=[cedula(x, "BONIFACIA INVENTADA ERRADA", telefono="3009990001")], nombre="a")
+    vieja = db.personas.find_one({"cedula": x})["_id"]
+    assert sesion.patch(f"/api/personas/{vieja}", json={"cedula": y}).json()["cedulas_anteriores"] == [x]
+    duena = persona(db, nombre="CRESCENCIA INVENTADA DUENA")
+    r = sesion.patch(f"/api/personas/{duena}", json={"cedula": x, "tomar_anterior": True})
+    assert r.status_code == 200, r.text
+    d = db.personas.find_one({"_id": vieja})
+    assert d["cedulas_anteriores"] == []
+    assert [(o["fuente"], o.get("clave"), o.get("cedula")) for o in d["origen"]] == [("cedulas", None, None)]
+    assert d["origen"][0]["datos"]  # lo leído de la fila se conserva
+    # La importación lleva la fila a la dueña (antes: conflicto «cedula_anterior» en la ficha vieja)
+    importar(db, tmp_path, cedulas=[cedula(x, "CRESCENCIA INVENTADA DUENA", telefono="3009990002")], nombre="b")
+    assert db.conflictos_cedula.count_documents({"persona_id": vieja}) == 0
+    assert "3009990002" in [t["numero"] for t in db.personas.find_one({"_id": duena})["telefonos"]]
+    # Suprimir la ficha vieja no bloquea la cédula de la dueña (la suya sí queda bloqueada)
+    assert sesion.delete(f"/api/personas/{vieja}").status_code == 200
+    assert not es_suprimida(db, x) and es_suprimida(db, y)
+    # Aunque el origen todavía la tuviera (una ficha de antes de este arreglo), no deja su huella
+    otra = persona(db, nombre="DIGNA INVENTADA VIEJA", cedula="96009333",
+                   origen=[{"fuente": "cedulas", "clave": "96009444", "cedula": "96009444", "datos": {}}])
+    persona(db, nombre="DIGNA INVENTADA DUENA", cedula="96009444")
+    assert sesion.delete(f"/api/personas/{otra}").status_code == 200
+    assert not es_suprimida(db, "96009444") and es_suprimida(db, "96009333")
+    # Quitarla con ✕ también la desliga (y no toca los demás registros)
+    q = persona(db, nombre="EVARISTA INVENTADA QUITA", cedula="96009555", cedulas_anteriores=["96009666"],
+                origen=[{"fuente": "planilla", "clave": "96009666", "cedula": "96009666", "datos": {"n": 1}},
+                        {"fuente": "cedulas", "clave": "96009555", "cedula": "96009555", "datos": {}}])
+    assert sesion.post(f"/api/personas/{q}/cedulas-anteriores/quitar", json={"cedula": "96009666"}).status_code == 200
+    assert [(o.get("clave"), o.get("cedula"), o["datos"]) for o in db.personas.find_one({"_id": q})["origen"]] == [
+        (None, None, {"n": 1}), ("96009555", "96009555", {})]
 
 
 def test_a_fuerza_la_cedula_de_quien_pidio_la_supresion(sesion, como):
@@ -114,6 +213,27 @@ def test_a_fuerza_la_cedula_de_quien_pidio_la_supresion(sesion, como):
     assert json.loads(a["detalle"])["suprimida_forzada"] is True and "96003111" not in a["detalle"]
 
 
+def test_un_si_de_antes_de_la_supresion_no_basta(sesion):
+    """La ficha B ya estaba en «sí» antes de que otra ficha con esa cédula pidiera la supresión: forzar exige que la
+    misma petición registre la nueva autorización (un evento nuevo), como en el alta."""
+    db = sesion.app.state.db
+    b = persona(db, nombre="HIGINIA INVENTADA DUPLICADA")
+    r = sesion.post(f"/api/personas/{b}/autorizacion", json={"estado": "si", "medio": "escrito", "canales": ["visita"],
+                                                             "evidencia": "Formato inventado"})
+    assert r.status_code == 200 and r.json()["consentimiento"] == "si"
+    ida = persona(db, nombre="HIGINIA INVENTADA SUPRIMIDA", cedula="96003777")
+    assert sesion.delete(f"/api/personas/{ida}").status_code == 200
+    k = coordinador(sesion.app, db)
+    r = k.patch(f"/api/personas/{b}", json={"cedula": "96003777", "forzar_suprimida": True})
+    assert r.status_code == 422 and "autorización" in r.json()["detail"]
+    assert not db.personas.find_one({"_id": b}).get("cedula")
+    n = db.autorizaciones.count_documents({"persona_id": b})
+    r = k.patch(f"/api/personas/{b}", json={"cedula": "96003777", "forzar_suprimida": True, "consentimiento": "si"})
+    assert r.status_code == 200, r.text
+    assert r.json()["cedula"] == "96003777" and r.json()["consentimiento"] == "si"
+    assert db.autorizaciones.count_documents({"persona_id": b}) == n + 1
+
+
 # ───────────────────────────── Teléfonos ─────────────────────────────
 
 def test_corregir_un_numero(sesion, como):
@@ -121,18 +241,20 @@ def test_corregir_un_numero(sesion, como):
     pid = persona(db, nombre="HERMELINDA INVENTADA NUMERO", telefono="3001234560", telefono2="3001234561")
     sesion.patch(f"/api/personas/{pid}/telefonos/3001234560", json={"estado": "confirmado", "whatsapp": True,
                                                                      "nota": "Contestó ella"})
+    ruta = f"/api/personas/{pid}/telefonos/corregir"
+    # Los dos números van en el cuerpo: la ruta queda en los registros del borde y no lleva ninguno
+    assert not [x.path for x in sesion.app.routes if getattr(x, "path", "").endswith("{numero}/corregir")]
     # P y C no corrigen; el número que no está: 404
     for rol in ("planillero", "consultor"):
-        r = como(rol).post(f"/api/personas/{pid}/telefonos/3001234560/corregir", json={"numero": "3001234569"})
+        r = como(rol).post(ruta, json={"anterior": "3001234560", "numero": "3001234569"})
         assert r.status_code == 403, rol
-    assert sesion.post(f"/api/personas/{pid}/telefonos/3009990000/corregir", json={"numero": "3001234569"}).status_code == 404
+    assert sesion.post(ruta, json={"anterior": "3009990000", "numero": "3001234569"}).status_code == 404
     # El formato se valida como siempre: un solo número válido
     for malo in ("30012345", "300 123 4569 / 310 222 3333"):
-        assert sesion.post(f"/api/personas/{pid}/telefonos/3001234560/corregir", json={"numero": malo}).status_code == 422
+        assert sesion.post(ruta, json={"anterior": "3001234560", "numero": malo}).status_code == 422
     # Un número que ya está en la ficha se maneja desde su menú
-    assert sesion.post(f"/api/personas/{pid}/telefonos/3001234560/corregir",
-                       json={"numero": "3001234561"}).status_code == 409
-    f = sesion.post(f"/api/personas/{pid}/telefonos/3001234560/corregir", json={"numero": "300 123 4569"}).json()
+    assert sesion.post(ruta, json={"anterior": "3001234560", "numero": "3001234561"}).status_code == 409
+    f = sesion.post(ruta, json={"anterior": "3001234560", "numero": "300 123 4569"}).json()
     # El correcto toma su lugar (principal), su estado, su WhatsApp y su nota; el mal escrito queda retirado al final
     assert _nums(f) == [("3001234569", "confirmado"), ("3001234561", "sin_verificar"), ("3001234560", "retirado")]
     assert f["telefono"] == "3001234569" and f["telefono2"] == "3001234561"
@@ -147,7 +269,7 @@ def test_corregir_un_numero(sesion, como):
     # Uno que no era usable (equivocado por la digitación) vuelve a «sin verificar» al corregirlo
     sesion.patch(f"/api/personas/{pid}/telefonos/3001234561", json={"estado": "equivocado"})
     k = coordinador(sesion.app, db)
-    f = k.post(f"/api/personas/{pid}/telefonos/3001234561/corregir", json={"numero": "3001234562"}).json()
+    f = k.post(ruta, json={"anterior": "3001234561", "numero": "3001234562"}).json()
     assert ("3001234562", "sin_verificar") in _nums(f) and ("3001234561", "retirado") in _nums(f)
     assert f["telefono2"] == "3001234562"
 

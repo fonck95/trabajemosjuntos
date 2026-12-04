@@ -1295,6 +1295,10 @@ def suprimir(db: Database, pid: int, quien: Any, ip: str | None = None, bloquear
         tels = [p.get("telefono"), p.get("telefono2"), *(t.get("numero") for t in p.get("telefonos") or []),
                 *(x for t in tramites for x in (t.get("telefono") or "").split(";"))]
         pares.update(pares_identidad(nombres, fichas, tels))
+    # La que hoy es la cédula actual de otra ficha activa ya no es de esta persona (era una anterior suya que A o K
+    # le pasaron a la otra): ni huella ni limpieza por ella
+    cedulas -= {o["cedula"] for o in db.personas.find({"cedula": {"$in": sorted(cedulas)}, "_id": {"$nin": ids},
+                                                       **ACTIVA}, {"cedula": 1})}
     pares.update(("cedula", c) for c in cedulas)
     huellas = registrar_huellas(db, pares) if bloquear else set()
     for i in ids:

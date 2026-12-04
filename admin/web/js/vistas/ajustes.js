@@ -472,7 +472,7 @@ export async function vistaAjustes(el, { q } = {}) {
           <h2>Protección de datos personales</h2>
           <div class="aviso-legal">Esta base contiene datos personales y algunos sensibles (afiliación política, condición de víctima, salud). La Ley 1581 de 2012 exige autorización previa,
             expresa e informada del titular, informar la finalidad, y atender consultas, correcciones y supresiones. La autorización de cada ficha, las solicitudes de titulares
-            en Calidad de datos y la opción «Suprimir datos» existen para eso. Los datos de bases oficiales (como las del SISBÉN) solo pueden usarse para la finalidad con la que se recogieron.</div>
+            en Calidad de datos y, en la ficha, «Eliminar → Suprimir por solicitud del titular (Ley 1581)» existen para eso. Los datos de bases oficiales (como las del SISBÉN) solo pueden usarse para la finalidad con la que se recogieron.</div>
         </section>
       </div>`);
     if (soloLectura) {  // el coordinador ve la política, los límites y el asistente, pero no los cambia
