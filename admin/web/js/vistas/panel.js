@@ -25,6 +25,7 @@ const ACCIONES = {
   editar_usuario: 'editó un usuario', restablecer_clave: 'restableció una clave', ajustes: 'cambió los ajustes',
   confirmar_autorizaciones: 'confirmó autorizaciones de una planilla', crear_area: 'dibujó una zona', editar_area: 'editó una zona',
   borrar_area: 'borró una zona', crear_puesto: 'creó un puesto', editar_puesto: 'editó un puesto',
+  borrar_puesto: 'borró un puesto',
 };
 const COLORES_SEXO = { F: 'var(--s2)', M: 'var(--s1)', N: 'var(--s7)', sin: 'var(--axis)' };
 const DEMOGRAFIA = { estado_civil: 'Estado civil', nivel_educativo: 'Nivel educativo', situacion_laboral: 'Situación laboral', estrato: 'Estrato', tenencia_vivienda: 'Tenencia de la vivienda', regimen_salud: 'Régimen de salud' };

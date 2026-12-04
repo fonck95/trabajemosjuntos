@@ -213,16 +213,21 @@ export function valorPuesto(v) {
   return v.puesto_texto ? 'otro' : '';
 }
 
-/** Opciones del puesto: catálogo vigente agrupado en cabecera y rural, más «Otro», «Otro municipio» y «No inscrito». */
-export function opcionesPuesto(cat, valor) {
+/** Opciones del puesto: catálogo vigente agrupado en cabecera y rural, más «Otro», «Otro municipio» y «No inscrito». Un
+ * puesto inactivo dice « (inactivo)» (solo A y K los reciben). El puesto guardado que no está en el catálogo (inactivo
+ * para P, borrado o de otra elección) va primero y elegido, con su nombre guardado (`v`, la votación) y « (fuera del
+ * catálogo)»: sin esa opción la lista quedaría en «—» y guardar solo la mesa borraría el puesto. */
+export function opcionesPuesto(cat, valor, v = null) {
   const puestos = cat.puestos || [];
   const grupo = (area, t) => {
     const ps = puestos.filter((x) => (area === 'rural' ? x.area === 'rural' : x.area !== 'rural'));
-    return ps.length ? html`<optgroup label="${t}">${ps.map((x) => html`<option value="${x.id}" ${String(valor) === String(x.id) ? 'selected' : ''}>${x.codigo ? x.codigo + ' · ' : ''}${titulo(x.nombre)}</option>`)}</optgroup>` : '';
+    return ps.length ? html`<optgroup label="${t}">${ps.map((x) => html`<option value="${x.id}" ${String(valor) === String(x.id) ? 'selected' : ''}>${x.codigo ? x.codigo + ' · ' : ''}${titulo(x.nombre)}${x.activo === false ? ' (inactivo)' : ''}</option>`)}</optgroup>` : '';
   };
+  const fuera = /^\d+$/.test(String(valor ?? '')) && !puestos.some((x) => String(x.id) === String(valor));
+  const guardado = fuera ? html`<option value="${valor}" selected>${titulo(v?.puesto_nombre) || 'Puesto guardado'} (fuera del catálogo)</option>` : '';
   const extra = [['otro', 'Otro (sin verificar)'], ['otro_municipio', 'Vota en otro municipio'], ['no_inscrito', 'No está inscrito']];
-  return html`<option value="">—</option>${grupo('cabecera', 'Cabecera')}${grupo('rural', 'Rural')}
-    <optgroup label="Otros">${extra.map(([v, t]) => html`<option value="${v}" ${valor === v ? 'selected' : ''}>${t}</option>`)}</optgroup>`;
+  return html`<option value="">—</option>${guardado}${grupo('cabecera', 'Cabecera')}${grupo('rural', 'Rural')}
+    <optgroup label="Otros">${extra.map(([k, t]) => html`<option value="${k}" ${valor === k ? 'selected' : ''}>${t}</option>`)}</optgroup>`;
 }
 
 /** Campos de puesto y mesa a partir del selector: {puesto_id | puesto_texto | donde, municipio, mesa}. */
@@ -240,7 +245,7 @@ export const mesaMax = (cat, valor) => (cat.puestos || []).find((x) => String(x.
 /** Campos de puesto y mesa para un formulario: muestran el texto o el municipio según la opción. */
 export function camposVotacion(cat, v = {}, { prefijo = '' } = {}) {
   const val = valorPuesto(v);
-  return html`<label class="campo"><span>Puesto de votación</span><select name="${prefijo}puesto" data-puesto>${opcionesPuesto(cat, val)}</select></label>
+  return html`<label class="campo"><span>Puesto de votación</span><select name="${prefijo}puesto" data-puesto>${opcionesPuesto(cat, val, v)}</select></label>
     <label class="campo" data-solo="otro" ${val === 'otro' ? '' : 'hidden'}><span>¿Cuál puesto?</span><input name="${prefijo}puesto_texto" maxlength="120" value="${v?.puesto_texto ?? ''}"></label>
     <label class="campo" data-solo="otro_municipio" ${val === 'otro_municipio' ? '' : 'hidden'}><span>Municipio</span><input name="${prefijo}municipio" maxlength="80" value="${v?.municipio ?? ''}"></label>
     <label class="campo" data-mesa ${val === 'otro_municipio' || val === 'no_inscrito' ? 'hidden' : ''}><span>Mesa</span><input name="${prefijo}mesa" type="number" min="1" max="${mesaMax(cat, val)}" inputmode="numeric" value="${v?.mesa ?? ''}"></label>`;

@@ -94,6 +94,8 @@ NUEVAS = [
     ("GET", "/api/solicitudes", A, "G1"), ("PATCH", "/api/solicitudes/{}", A, "G1"),
     ("POST", "/api/solicitudes", {"solicitudes.crear"}, "G1"),
     ("GET", "/api/puestos", {"puestos.ver"}, "G1"), ("POST", "/api/puestos", A, "G1"), ("PATCH", "/api/puestos/{}", A, "G1"),
+    # Borrar un puesto (pasa sus habitantes a otro o los deja sin puesto): como crearlo y editarlo, A y K
+    ("DELETE", "/api/puestos/{}", A, "G1"),
     ("GET", "/api/ajustes", A, "G1"), ("PUT", "/api/ajustes", A, "G1"),
     ("GET", "/api/plantillas/planilla.xlsx", {"plantillas"}, "G1"),
     ("GET", "/api/areas", A, "G5"), ("POST", "/api/areas", A, "G5"), ("GET", "/api/areas/{}", A, "G5"),

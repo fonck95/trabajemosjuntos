@@ -383,11 +383,21 @@ def _puesto(p: dict, completo: bool = True) -> dict:
 @r.get("/puestos")
 def puestos(eleccion: str | None = None, todos: int = 0, db: Database = Depends(obtener_db),
             quien: Quien = Depends(requiere("puestos.ver"))):
+    """El catálogo de una elección (la vigente si no se dice). Con `todos=1`, quien gestiona los puestos recibe también
+    los inactivos y, en cada uno, `personas`: cuántas fichas vigentes lo tienen (Ajustes lo muestra en «Habitantes»)."""
     eleccion = eleccion or modelo.leer_ajustes(db)["eleccion_vigente"]
     q: dict = {"eleccion": eleccion}
-    if not (todos and quien.puede("puestos.gestionar")):
+    gestiona = bool(todos and quien.puede("puestos.gestionar"))
+    if not gestiona:
         q["activo"] = {"$ne": False}
-    return [_puesto(p, quien.rol != "consultor") for p in db.puestos.find(q).sort("codigo", 1)]
+    lista = [_puesto(p, quien.rol != "consultor") for p in db.puestos.find(q).sort("codigo", 1)]
+    if gestiona and lista:
+        uso = {x["_id"]: x["n"] for x in db.personas.aggregate([
+            {"$match": {**bd.ACTIVA, "votacion.puesto_id": {"$in": [p["id"] for p in lista]}}},
+            {"$group": {"_id": "$votacion.puesto_id", "n": {"$sum": 1}}}])}
+        for p in lista:
+            p["personas"] = uso.get(p["id"], 0)
+    return lista
 
 
 def _validar_lugar(db: Database, lid: int | None) -> None:
@@ -422,7 +432,8 @@ def crear_puesto(body: PuestoIn, db: Database = Depends(obtener_db),
 @r.patch("/puestos/{puesto_id}")
 def editar_puesto(puesto_id: int, body: PuestoIn, db: Database = Depends(obtener_db),
                   quien: Quien = Depends(requiere("puestos.gestionar"))):
-    if db.puestos.find_one({"_id": puesto_id}, {"_id": 1}) is None:
+    antes = db.puestos.find_one({"_id": puesto_id})
+    if antes is None:
         raise HTTPException(404, "No existe")
     datos = body.model_dump(exclude_unset=True)
     if "lugar_id" in datos:
@@ -438,14 +449,96 @@ def editar_puesto(puesto_id: int, body: PuestoIn, db: Database = Depends(obtener
         datos["coord_fuente"] = "manual" if datos["lat"] is not None else None
         datos["coord_dudosa"] = False
     datos = {k: v for k, v in datos.items() if v is not None or k in ("lugar_id", "lat", "lon", "coord_fuente")}
+    detalle: dict = {"campos": sorted(datos)}
     if datos:
         try:
             db.puestos.update_one({"_id": puesto_id}, {"$set": {**datos, "editado": True}})
         except DuplicateKeyError:
             raise HTTPException(409, "Ya hay un puesto con ese código en esa elección")
+        if datos.get("nombre") and datos["nombre"] != antes.get("nombre"):
+            # Las fichas guardan una copia del nombre (`votacion.puesto_nombre` y `puesto_votacion`): el nombre nuevo
+            # llega a Habitantes, la ficha y la exportación
+            detalle["personas"] = db.personas.update_many(
+                {"votacion.puesto_id": puesto_id},
+                [{"$set": {"votacion.puesto_nombre": {"$literal": datos["nombre"]}}}, modelo.ETAPA_DERIVAR_VOTACION],
+            ).modified_count
         bd.subir_catalogos_version(db)
-        bd.auditar(db, quien, "editar_puesto", "puesto", puesto_id, {"campos": sorted(datos)})
-    return _puesto(db.puestos.find_one({"_id": puesto_id}))
+        bd.auditar(db, quien, "editar_puesto", "puesto", puesto_id, detalle)
+    salida = _puesto(db.puestos.find_one({"_id": puesto_id}))
+    if "mesas" in datos:
+        # Bajar las mesas no cambia ninguna ficha: se dice cuántas quedaron con una mesa mayor, para revisarlas
+        salida["mesas_fuera_de_rango"] = db.personas.count_documents(
+            {**bd.ACTIVA, "votacion.puesto_id": puesto_id, "votacion.mesa": {"$gt": datos["mesas"]}})
+    return salida
+
+
+def _etapas_reasignar(destino: dict) -> list[dict]:
+    """Pasa las fichas al puesto `destino`. Una mesa mayor que las del destino deja de ser un número: queda como texto
+    y la votación «por confirmar», como al escribirla fuera de rango."""
+    fuera = {"$and": [{"$isNumber": "$votacion.mesa"},
+                      {"$gt": ["$votacion.mesa", destino.get("mesas") or modelo.MESAS_SIN_CATALOGO]}]}
+    return [{"$set": {"votacion": {"$mergeObjects": ["$votacion", {
+        "puesto_id": {"$literal": destino["_id"]}, "puesto_nombre": {"$literal": destino.get("nombre")},
+        "puesto_texto": None,
+        "mesa": {"$cond": [fuera, None, "$votacion.mesa"]},
+        "mesa_texto": {"$cond": [fuera, {"$toString": "$votacion.mesa"}, "$votacion.mesa_texto"]},
+        "estado": {"$cond": [fuera, "por_confirmar", "$votacion.estado"]},
+    }]}}}, modelo.ETAPA_DERIVAR_VOTACION]
+
+
+def _etapas_soltar(puesto: dict) -> list[dict]:
+    """Deja las fichas sin puesto del catálogo: el nombre del borrado queda como texto, «por confirmar»."""
+    return [{"$set": {"votacion": {"$mergeObjects": ["$votacion", {
+        "puesto_id": None, "puesto_nombre": None, "puesto_texto": {"$literal": puesto.get("nombre")},
+        "estado": "por_confirmar"}]}}}, modelo.ETAPA_DERIVAR_VOTACION]
+
+
+@r.delete("/puestos/{puesto_id}")
+def borrar_puesto(puesto_id: int, reasignar_a: int | None = None, soltar: int = 0, db: Database = Depends(obtener_db),
+                  quien: Quien = Depends(requiere("puestos.gestionar"))):
+    """Borra un puesto. Las fichas que lo tienen (todas: también las unidas o suprimidas, que guardan la referencia)
+    pasan a otro puesto de la misma elección (`reasignar_a`) o quedan sin puesto, con su nombre como texto y «por
+    confirmar» (`soltar=1`). Sin una de las dos, si hay fichas, 409 con cuántas. El único puesto de la elección vigente
+    no se borra (sin puestos, nada se reconocería)."""
+    p = db.puestos.find_one({"_id": puesto_id})
+    if p is None:
+        raise HTTPException(404, "No existe")
+    vigente = modelo.leer_ajustes(db)["eleccion_vigente"]
+    if p.get("eleccion") == vigente and db.puestos.count_documents({"eleccion": vigente}) <= 1:
+        raise HTTPException(409, {"mensaje": "Es el único puesto de la elección vigente: cree otro antes de borrarlo",
+                                  "codigo": "unico_puesto"})
+    filtro = {"votacion.puesto_id": puesto_id}
+    destino = None
+    if reasignar_a is not None:
+        destino = db.puestos.find_one({"_id": reasignar_a})
+        if destino is None or reasignar_a == puesto_id or destino.get("eleccion") != p.get("eleccion"):
+            raise HTTPException(422, "Elija otro puesto de la misma elección")
+    ids = db.personas.distinct("_id", filtro)
+    if ids and destino is None and not soltar:
+        n = len(ids)
+        raise HTTPException(409, {"mensaje": f"Hay {n} {'habitante' if n == 1 else 'habitantes'} con este puesto: "
+                                             "elija si pasan a otro puesto o quedan sin puesto",
+                                  "codigo": "puesto_con_personas", "personas": n})
+    etapas = _etapas_reasignar(destino) if destino else _etapas_soltar(p)
+    # Las que quedarán con la mesa «por confirmar» (mayor que las mesas del destino), antes de moverlas
+    mesa_fuera = db.personas.count_documents(
+        {**filtro, "votacion.mesa": {"$gt": destino.get("mesas") or modelo.MESAS_SIN_CATALOGO}}) if destino and ids else 0
+    if ids:
+        db.personas.update_many(filtro, etapas)
+    db.puestos.delete_one({"_id": puesto_id})
+    # Una ficha que tomó el puesto mientras tanto corre la misma suerte: ninguna queda apuntando a un puesto borrado
+    tarde = db.personas.distinct("_id", filtro)
+    if tarde:
+        db.personas.update_many(filtro, etapas)
+    ids = [*ids, *tarde]
+    if ids:
+        bd.recalcular_completitud(db, ids)  # sin puesto del catálogo, o sin mesa válida, cuenta menos
+    bd.subir_catalogos_version(db)
+    bd.auditar(db, quien, "borrar_puesto", "puesto", puesto_id,
+               {"codigo": p.get("codigo"), "eleccion": p.get("eleccion"), "personas": len(ids),
+                "reasignadas_a": destino["_id"] if destino else None})
+    return {"ok": True, "personas": len(ids), "reasignadas_a": destino["_id"] if destino else None,
+            "mesas_fuera_de_rango": mesa_fuera}
 
 
 # ───────────────────────────── Plantilla de la planilla de campo ─────────────────────────────
