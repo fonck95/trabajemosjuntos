@@ -270,9 +270,11 @@ export const mediosDelRol = () => (administra()
 
 /**
  * Bloque de autorización obligatoria y sin valor por defecto: «Sí» pide medio, canales, evidencia y mayor de 18; el
- * aviso de privacidad va en un recuadro. `name` de los campos con el prefijo `aut_`.
+ * aviso de privacidad va en un recuadro. `name` de los campos con el prefijo `aut_`. Con `sensibles` (el catálogo de
+ * categorías, solo A y K con los datos sensibles activos), «Sí» también deja marcar las categorías sensibles que el
+ * titular autoriza expresamente (Ley 1581, art. 6: por escrito, por formulario o con evidencia).
  */
-export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'] } = {}) {
+export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', 'no', 'pendiente'], sensibles = null } = {}) {
   const t = { si: 'Sí autoriza', no: 'No autoriza', pendiente: 'Todavía no responde', revocada: 'Revocó' };
   const avisoTexto = cat.aviso_privacidad?.texto;
   return html`<fieldset class="bloque-autorizacion-ficha ancho">
@@ -286,6 +288,7 @@ export function camposAutorizacion(cat, { obligatoria = true, estados = ['si', '
       <div class="campo ancho"><span>Canales autorizados</span><div class="chips">${Object.entries(CANALES_AUTORIZACION).map(([k, tx]) => html`<label class="chip opcion"><input type="checkbox" name="aut_canal" value="${k}"> ${tx}</label>`)}</div></div>
       <label class="campo ancho"><span>Evidencia</span><input name="aut_evidencia" maxlength="300" placeholder="Formato firmado, planilla 14, folio 3"></label>
       <label class="casilla ancho"><input type="checkbox" name="aut_mayor"> Declara ser mayor de 18 años</label>
+      ${sensibles ? html`<div class="campo ancho"><span>Datos sensibles que autoriza</span><div class="chips">${Object.entries(sensibles).map(([k, s]) => html`<label class="chip opcion"><input type="checkbox" name="aut_sensible" value="${k}"> ${s.etiqueta}</label>`)}</div></div>` : ''}
     </div>
   </fieldset>`;
 }
@@ -310,6 +313,8 @@ export function leerAutorizacion(form, { estricta = false } = {}) {
     aut.canales = $$('[name="aut_canal"]:checked', form).map((x) => x.value);
     aut.evidencia = campo('aut_evidencia')?.value.trim() || null;
     aut.mayor_declarado = !!campo('aut_mayor')?.checked;
+    const sensibles = $$('[name="aut_sensible"]:checked', form).map((x) => x.value);
+    if (sensibles.length) aut.sensibles = sensibles;
     // El planillero registra el «sí» sin más pasos: evidencia, canales y «mayor de 18» son opcionales para él, salvo
     // `estricta` (devolverle el «sí» a quien dijo «no»)
     if (!administra() && (sesion.rol !== 'planillero' || estricta)) {

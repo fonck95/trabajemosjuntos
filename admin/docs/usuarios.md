@@ -4,8 +4,9 @@ El panel tiene cuatro roles:
 
 - El **administrador** entra con la credencial de Railway (`ADMIN` y `password`). Puede todo.
 - Los **coordinadores** los crea el administrador. Tienen **todos los permisos del administrador** (importar, unir,
-  suprimir, mapa y zonas, tablero, calidad, auditoría, ver los datos políticos, la cédula completa y los sensibles,
-  crear planilleros y consultores…) **salvo** cinco cosas que son solo del administrador:
+  eliminar o suprimir habitantes, editar cualquier campo de la ficha sin las restricciones del planillero, mapa y
+  zonas, tablero, calidad, auditoría, ver los datos políticos, la cédula completa y los sensibles, crear planilleros y
+  consultores…) **salvo** cinco cosas que son solo del administrador:
   - **descargar** datos de personas: la base única y lo filtrado en Excel, y los asistentes de una reunión en CSV.
     Los demás consultan en pantalla (la plantilla vacía de la planilla sigue disponible);
   - crear, editar, desactivar, reactivar o restablecer la clave de un **coordinador**;

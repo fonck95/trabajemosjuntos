@@ -113,6 +113,10 @@ NUEVAS = [
     ("POST", "/api/personas/{}/lideres", {"lideres.asignar"}, "lideres"),
     ("GET", "/api/lideres/candidatos", {"lideres.asignar"}, "lideres"),
     ("DELETE", "/api/personas/{}/lideres/{}", A, "lideres"), ("GET", "/api/lideres", A, "lideres"),
+    # Edición sin restricciones de A y K (tests/test_edicion_admin.py): quitar una cédula anterior y corregir los
+    # dígitos de un número
+    ("POST", "/api/personas/{}/cedulas-anteriores/quitar", A, "edicion"),
+    ("POST", "/api/personas/{}/telefonos/{}/corregir", A, "edicion"),
 ]
 TABLA = ACTUALES + NUEVAS
 # Rutas que ya existían antes de la ampliación: las de otros grupos se comparan cuando su grupo llega

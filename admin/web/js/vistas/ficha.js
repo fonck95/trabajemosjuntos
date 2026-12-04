@@ -44,6 +44,7 @@ const ACCIONES_TEL = [
   ['no_contactar', 'No contactar', { no_contactar: true }],
   ['contactar', 'Quitar «No contactar»', { no_contactar: false }],
   ['principal', 'Hacer principal', 'principal'],
+  ['corregir', 'Corregir número', 'corregir'],
   ['retirar', 'Retirar', 'retirar'],
 ];
 
@@ -149,7 +150,8 @@ export async function vistaFicha(el, { params, ir }) {
       .filter(([k, v]) => formInicial[k] !== v && !(k === 'edad' && edadCalculada)) : [];
     // Persona que no autorizó: P solo ve lo mínimo y solo puede registrar una autorización nueva o una solicitud
     if (p.consentimiento === 'no' && !adm) { pintarNoAutorizo(); return; }
-    const campos = (cat.campos || []).filter((c) => c.activo);
+    // Los campos propios activos y, para A y K, también los inactivos que esta persona tiene llenos (se corrigen o vacían)
+    const campos = (cat.campos || []).filter((c) => c.activo || (adm && (p.extra?.[c.clave] ?? '') !== ''));
     const grupos = { necesidad: 'Necesidades', interes: 'Grupo poblacional e intereses', rol: 'Rol en la comunidad' };
     const tiene = new Set((p.etiquetas || []).map((e) => e.id));
     const aut = autorizacionDe(p);
@@ -170,7 +172,7 @@ export async function vistaFicha(el, { params, ir }) {
         </div>
         <div class="acciones">
           <div class="anillo" style="--p:${Number(p.completitud) || 0}" title="Completitud del perfil"><span>${Number(p.completitud) || 0}%</span></div>
-          ${adm ? html`<button class="btn en-menu" id="unir">Unir con otra ficha</button><button class="btn peligro en-menu" id="suprimir">Suprimir datos</button>
+          ${adm ? html`<button class="btn en-menu" id="unir">Unir con otra ficha</button><button class="btn peligro en-menu" id="suprimir">${icono('basura')} Eliminar</button>
             <button class="btn mas-ficha" id="mas-ficha" aria-haspopup="dialog" aria-label="Más acciones de la ficha">${icono('puntos')}</button>` : ''}
         </div>
       </div>
@@ -189,10 +191,10 @@ export async function vistaFicha(el, { params, ir }) {
                 ${entrada('nombre', 'Nombre completo', { ancho: true, largo: 160 })}
                 ${selector('tipo_documento', 'Tipo de documento', [['', '—'], ...Object.entries(TIPOS_DOCUMENTO)], { corto: true })}
                 ${entrada('cedula', 'Cédula (número de documento)', { modo: 'numeric', largo: 15 })}
-                ${adm && p.cedula ? html`<label class="campo" data-motivo-cedula hidden><span>Motivo del cambio de cédula *</span><input name="motivo_cambio_cedula" maxlength="200"></label>` : ''}
+                ${adm && p.cedula ? html`<label class="campo" data-motivo-cedula hidden><span>Motivo del cambio (opcional)</span><input name="motivo_cambio_cedula" maxlength="200"></label>` : ''}
                 <label class="casilla"><input type="checkbox" name="cedula_verificada" ${p.cedula_verificada ? 'checked' : ''} ${ed('cedula_verificada') ? '' : 'disabled'}> Vi el documento</label>
                 ${noDisponible('cedula', 'No la dio')}
-                ${adm && (p.cedulas_anteriores || []).length ? html`<p class="sec ancho">Cédulas anteriores: ${p.cedulas_anteriores.join(', ')}</p>` : ''}
+                ${adm && (p.cedulas_anteriores || []).length ? html`<div class="campo ancho cedulas-anteriores"><span>Cédulas anteriores</span><div class="chips">${p.cedulas_anteriores.map((c) => html`<span class="chip borde">${c}<button type="button" class="btn fantasma chico" data-quitar-cedula="${c}" aria-label="Quitar la cédula anterior ${c}">✕</button></span>`)}</div></div>` : ''}
                 ${selector('sexo', 'Sexo', [['', '—'], ...Object.entries(SEXOS)])}
                 ${entrada('edad', 'Edad', { tipo: 'number', min: 0, max: 120, modo: 'numeric', ayuda: 'Con la fecha de nacimiento se calcula sola' + (p.edad != null && p.edad_ref ? `. Sin ella, la declarada el ${fecha(p.edad_ref)}` : '') })}
                 <div class="campo"><span>Teléfono</span><b class="valor-fijo">${p.telefono || '—'}</b><small class="nota">Se agregan y se marcan en la tarjeta «Teléfonos».</small></div>
@@ -235,7 +237,7 @@ export async function vistaFicha(el, { params, ir }) {
                 </div>
                 ${adm ? html`<div class="form" style="margin-top:12px">${entrada('consentimiento_fecha', 'Fecha de la autorización', { tipo: 'date', valor: p.consentimiento_fecha })}</div>
                   <button type="button" class="btn chico fantasma" data-ver-autorizaciones>Ver historial de autorizaciones</button><div id="historial-aut"></div>` : ''}
-                <div class="registrar-autorizacion">${camposAutorizacion(cat, { obligatoria: false, estados: adm ? ['si', 'no', 'revocada', 'pendiente'] : ['si', 'no', 'revocada'] })}
+                <div class="registrar-autorizacion">${camposAutorizacion(cat, { obligatoria: false, estados: adm ? ['si', 'no', 'revocada', 'pendiente'] : ['si', 'no', 'revocada'], sensibles: adm && cat.sensibles_activos ? SENSIBLES : null })}
                   <button type="button" class="btn oscuro" data-registrar-autorizacion>Registrar autorización</button></div>
               </details>
               ${cat.sensibles_activos ? bloqueSensibles() : ''}
@@ -279,6 +281,7 @@ export async function vistaFicha(el, { params, ir }) {
             </div>
           </section>
           ${adm ? tarjetaLideres() : asignaLider() && (p.lider || p.concejal) ? tarjetaLiderado() : ''}
+          ${adm ? tarjetaSeguimiento() : ''}
           <section class="tarjeta">
             <header><h2>Ubicación</h2>${chipPrecision(p.geo_precision)}</header>
             ${p.lat != null && verMapa ? html`<div class="minimapa" id="minimapa"></div>`
@@ -440,19 +443,19 @@ export async function vistaFicha(el, { params, ir }) {
     });
   }
 
-  // Cabecera en el celular: «Unir con otra ficha» y «Suprimir datos» (destructivo) no quedan como botones grandes
-  // bajo el nombre, donde cae el pulgar, sino en el menú ⋯
+  // Cabecera en el celular: «Unir con otra ficha» y «Eliminar» (destructivo) no quedan como botones grandes bajo el
+  // nombre, donde cae el pulgar, sino en el menú ⋯
   function masFicha() {
     const { el: d, cerrar } = dialogo({
       titulo: 'Más acciones de la ficha',
       cuerpo: html`<div class="lista-mas-acciones"><button type="button" class="btn" data-ficha="unir">Unir con otra ficha</button>
-        <button type="button" class="btn peligro" data-ficha="suprimir">${icono('basura')}<span>Suprimir datos</span></button></div>`,
+        <button type="button" class="btn peligro" data-ficha="suprimir">${icono('basura')}<span>Eliminar</span></button></div>`,
     });
     d.addEventListener('click', (e) => {
       const b = e.target.closest('[data-ficha]');
       if (!b) return;
       cerrar();
-      if (b.dataset.ficha === 'unir') unir(); else suprimir();
+      if (b.dataset.ficha === 'unir') unir(); else eliminar();
     });
   }
 
@@ -468,21 +471,27 @@ export async function vistaFicha(el, { params, ir }) {
     const val = p.extra?.[c.clave] ?? '';
     const nombre = `extra.${c.clave}`;
     const dis = ed('extra') ? '' : 'disabled';
-    if (c.tipo === 'opcion') return html`<label class="campo"><span>${c.etiqueta}</span><select name="${nombre}" ${dis}><option value="">—</option>${(c.opciones || []).map((o) => html`<option ${o === val ? 'selected' : ''}>${o}</option>`)}</select></label>`;
-    if (c.tipo === 'si_no') return html`<label class="campo"><span>${c.etiqueta}</span><select name="${nombre}" ${dis}><option value="">—</option><option ${val === 'Sí' ? 'selected' : ''}>Sí</option><option ${val === 'No' ? 'selected' : ''}>No</option></select></label>`;
+    const etiqueta = c.activo === false ? `${c.etiqueta} (inactivo)` : c.etiqueta;
+    if (c.tipo === 'opcion') return html`<label class="campo"><span>${etiqueta}</span><select name="${nombre}" ${dis}><option value="">—</option>${(c.opciones || []).map((o) => html`<option ${o === val ? 'selected' : ''}>${o}</option>`)}</select></label>`;
+    if (c.tipo === 'si_no') return html`<label class="campo"><span>${etiqueta}</span><select name="${nombre}" ${dis}><option value="">—</option><option ${val === 'Sí' ? 'selected' : ''}>Sí</option><option ${val === 'No' ? 'selected' : ''}>No</option></select></label>`;
     // step="any": los números propios pueden tener decimales (hectáreas, metros)
-    if (c.tipo === 'numero') return html`<label class="campo"><span>${c.etiqueta}</span><input name="${nombre}" value="${val}" type="number" step="any" inputmode="decimal" ${dis}></label>`;
-    return html`<label class="campo"><span>${c.etiqueta}</span><input name="${nombre}" value="${val}" type="${c.tipo === 'fecha' ? 'date' : 'text'}" ${dis}></label>`;
+    if (c.tipo === 'numero') return html`<label class="campo"><span>${etiqueta}</span><input name="${nombre}" value="${val}" type="number" step="any" inputmode="decimal" ${dis}></label>`;
+    return html`<label class="campo"><span>${etiqueta}</span><input name="${nombre}" value="${val}" type="${c.tipo === 'fecha' ? 'date' : 'text'}" ${dis}></label>`;
   }
 
-  // Datos sensibles: solo con el ajuste activo y la autorización de esa categoría; los valores no vienen en la ficha
+  // Datos sensibles: solo con el ajuste activo y la autorización de esa categoría; los valores no vienen en la ficha.
+  // A y K borran un valor guardado («Borrar el dato»), esté o no autorizada la categoría. Las categorías se autorizan
+  // al registrar la autorización (casillas «Datos sensibles», solo A y K)
   function bloqueSensibles() {
     const autorizadas = p.sensibles_autorizados || [];
     const registrados = p.sensibles_registrados || [];
-    return html`<details class="bloque"><summary>Datos sensibles</summary>
+    return html`<details class="bloque" data-bloque="sensibles"><summary>Datos sensibles</summary>
       <p class="sec">Solo con autorización expresa del titular para cada categoría. Los valores no se muestran en la ficha.</p>
-      <div class="form">${Object.entries(SENSIBLES).map(([k, s]) => html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>
-        <select name="sens_${k}" ${autorizadas.includes(k) && ed('sensibles') ? '' : 'disabled'}><option value="">${autorizadas.includes(k) ? 'Sin cambio' : 'Sin autorización'}</option>${s.valores.map((x) => html`<option>${x}</option>`)}</select></label>`)}</div>
+      <div class="form">${Object.entries(SENSIBLES).map(([k, s]) => {
+        const autorizada = autorizadas.includes(k), borrar = adm && registrados.includes(k);
+        return html`<label class="campo"><span>${s.etiqueta}${registrados.includes(k) ? ' · registrado' : ''}</span>
+        <select name="sens_${k}" ${(autorizada || borrar) && ed('sensibles') ? '' : 'disabled'}><option value="">${autorizada || borrar ? 'Sin cambio' : 'Sin autorización'}</option>${autorizada ? s.valores.map((x) => html`<option>${x}</option>`) : ''}${borrar ? html`<option value="-">Borrar el dato</option>` : ''}</select></label>`;
+      })}</div>
       ${adm && registrados.length ? html`<button type="button" class="btn chico" data-ver-sensibles>Ver valores (queda registrado)</button><div id="valores-sensibles"></div>` : ''}
     </details>`;
   }
@@ -579,6 +588,22 @@ export async function vistaFicha(el, { params, ir }) {
     </section>`;
   }
 
+  // Seguimiento (A y K): la situación (activa, fallecida, ya no vive en Yondó; sale de listas y colas sin borrar nada)
+  // y «Pedir actualización», con las rutas de siempre. Lo que reportan P y C llega «sin confirmar»: aquí se confirma
+  function tarjetaSeguimiento() {
+    const sit = p.situacion?.estado || 'activa';
+    const sinConfirmar = sit !== 'activa' && p.situacion?.confirmada === false;
+    return html`<section class="tarjeta seguimiento-ficha">
+      <header><h2>Seguimiento</h2></header>
+      <div class="datos" style="grid-template-columns:1fr"><div><span>Situación</span><b>${SITUACIONES[sit] || sit}${sinConfirmar ? ' (sin confirmar)' : ''}</b></div></div>
+      <div class="fila-botones" style="margin-top:10px">
+        ${sinConfirmar ? html`<button class="btn chico oscuro" data-situacion="${sit}">Confirmar</button>` : ''}
+        ${Object.keys(SITUACIONES).filter((k) => k !== sit).map((k) => html`<button class="btn chico" data-situacion="${k}">${k === 'activa' ? 'Volver a activa' : SITUACIONES[k]}</button>`)}
+        ${p.requiere_actualizacion ? '' : html`<button class="btn chico" data-pedir-act>Pedir actualización</button>`}
+      </div>
+    </section>`;
+  }
+
   function panelCambios() {
     const h = p.historial || [];
     return h.length ? html`<div class="linea-tiempo">${h.map((x) => html`<div class="ev"><span class="punto"></span><div>
@@ -616,7 +641,7 @@ export async function vistaFicha(el, { params, ir }) {
     if (!t) return;
     const visibles = ACCIONES_TEL.filter(([k]) => {
       if (k === 'principal') return puede('personas.editar') && !esC;
-      if (k === 'retirar') return adm && t.estado !== 'retirado';
+      if (k === 'corregir' || k === 'retirar') return adm && t.estado !== 'retirado';
       if (k === 'whatsapp') return esCelular(numero) && !t.whatsapp;
       if (k === 'no_contactar') return !t.no_contactar;
       if (k === 'contactar') return t.no_contactar && !esC;
@@ -632,6 +657,7 @@ export async function vistaFicha(el, { params, ir }) {
       const b = e.target.closest('[data-accion-tel]');
       if (!b) return;
       const [, , accion] = ACCIONES_TEL.find(([k]) => k === b.dataset.accionTel);
+      if (accion === 'corregir') { cerrar(); corregirNumero(numero); return; }
       const nota = $('[name="nota"]', d).value.trim() || undefined;
       const n = encodeURIComponent(numero);
       b.disabled = true;
@@ -646,6 +672,31 @@ export async function vistaFicha(el, { params, ir }) {
         pintar();
       } catch (err) { avisoError(err); b.disabled = false; }
     });
+  }
+
+  // «Corregir número» (A y K): el número bien escrito toma el lugar del mal escrito, que queda retirado
+  function corregirNumero(numero) {
+    const { el: d, cerrar } = dialogo({
+      titulo: 'Corregir número',
+      cuerpo: html`<form class="form una-columna" id="f-corregir">
+        <label class="campo"><span>Número correcto *</span><input name="numero" inputmode="tel" required maxlength="40" autocomplete="off" value="${numero}"></label>
+        <small class="nota">El ${numero} queda retirado.</small>
+      </form>`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn primario" id="g-corregir">Guardar</button>`,
+      sucio: hayEscrito,
+    });
+    const f = $('#f-corregir', d);
+    const enviar = async () => {
+      if (!f.reportValidity()) return;
+      const b = $('#g-corregir', d);
+      b.disabled = true;
+      try {
+        p = await api.post(`/api/personas/${id}/telefonos/${encodeURIComponent(numero)}/corregir`, { numero: f.numero.value.trim() });
+        cerrar(); aviso('Número corregido'); pintar();
+      } catch (err) { avisoError(err); b.disabled = false; }
+    };
+    $('#g-corregir', d).addEventListener('click', enviar);
+    f.addEventListener('submit', (e) => { e.preventDefault(); enviar(); });
   }
 
   function agregarTelefono() {
@@ -895,8 +946,9 @@ export async function vistaFicha(el, { params, ir }) {
     }
     if (e.target.closest('[data-ver-sensibles]')) {
       try {
+        // La respuesta es {sensibles: {categoría: valor}, autorizados}: se muestran los valores, no el envoltorio
         const s = await api.get(`/api/personas/${id}/sensibles`);
-        montar($('#valores-sensibles', el), html`<div class="datos">${Object.entries(s || {}).map(([k, val]) => html`<div><span>${SENSIBLES[k]?.etiqueta || k}</span><b>${String(val ?? '—')}</b></div>`)}</div>`);
+        montar($('#valores-sensibles', el), html`<div class="datos">${Object.entries(s?.sensibles || {}).map(([k, val]) => html`<div><span>${SENSIBLES[k]?.etiqueta || k}</span><b>${String(val ?? '—')}</b></div>`)}</div>`);
       } catch (err) { avisoError(err); }
       return;
     }
@@ -915,22 +967,75 @@ export async function vistaFicha(el, { params, ir }) {
       try { p = await api.del(`/api/personas/${id}/ubicacion`); pintar(); } catch (err) { avisoError(err); }
       return;
     }
+    const qc = e.target.closest('[data-quitar-cedula]');
+    if (qc) {
+      if (!adm) return; // quitar una cédula anterior es de A y K (el servidor también lo niega)
+      const c = qc.dataset.quitarCedula;
+      if (!await confirmar(`¿Quitar la cédula anterior ${c}? Queda libre para otra ficha.`, { si: 'Quitar', peligro: true })) return;
+      try { p = await api.post(`/api/personas/${id}/cedulas-anteriores/quitar`, { cedula: c }); aviso('Cédula anterior quitada'); pintar(); } catch (err) { avisoError(err); }
+      return;
+    }
+    const st = e.target.closest('[data-situacion]');
+    if (st) return cambiarSituacion(st.dataset.situacion);
+    if (e.target.closest('[data-pedir-act]')) return pedirActualizacion();
     if (e.target.closest('[data-mas-acciones]')) return masAcciones();
     if (e.target.closest('#mas-ficha')) return masFicha();
-    if (e.target.closest('#suprimir')) return suprimir();
+    if (e.target.closest('#suprimir')) return eliminar();
     if (e.target.closest('#unir')) unir();
   });
 
-  async function suprimir() {
-    if (await confirmar(`Se borrarán todos los datos personales de ${p.nombre} (derecho de supresión, Ley 1581), también de las fichas que se unieron con ella y del detalle de su auditoría. Las próximas importaciones la omitirán: queda solo una huella cifrada para reconocerla. ¿Continuar?`, { si: 'Suprimir', peligro: true })) {
-      try { await api.del(`/api/personas/${id}`); aviso('Datos suprimidos'); sucio = false; ir('/personas'); } catch (err) { avisoError(err); }
-    }
+  // Situación (A y K): se confirma lo que reportaron P o C, o se cambia; volver a «activa» no pregunta
+  async function cambiarSituacion(estado) {
+    if (estado !== 'activa' && p.situacion?.estado !== estado
+      && !await confirmar(`¿Marcar a ${p.nombre} como «${SITUACIONES[estado]}»? Sale de las listas y las colas; no se borra nada.`, { si: 'Marcar' })) return;
+    try { p = await api.post(`/api/personas/${id}/situacion`, { estado, confirmar: true }); aviso('Situación guardada'); pintar(); refrescarInsignias(); } catch (err) { avisoError(err); }
+  }
+
+  async function pedirActualizacion() {
+    const { el: d, cerrar, listo } = dialogo({
+      titulo: 'Pedir actualización',
+      cuerpo: html`<label class="campo"><span>¿Qué hay que actualizar?</span><textarea name="nota" maxlength="1000" placeholder="Confirmar el celular y la dirección"></textarea></label>`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn primario" data-ok>Pedir</button>`,
+      sucio: hayEscrito,
+    });
+    d.querySelector('[data-ok]').addEventListener('click', () => cerrar($('[name="nota"]', d).value.trim()));
+    const nota = await listo;
+    if (nota === null || nota === undefined) return;
+    try { p = await api.post(`/api/personas/${id}/actualizacion`, { pedir: true, nota: nota || null }); aviso('Actualización pedida'); pintar(); refrescarInsignias(); } catch (err) { avisoError(err); }
+  }
+
+  // Eliminar (A y K), con una sola pregunta y dos salidas: un registro errado o de prueba se borra y se puede volver a
+  // registrar; la supresión a pedido del titular (Ley 1581) deja una huella cifrada para que no vuelva a entrar. Las
+  // dos borran también las fichas unidas con ella y el detalle de su auditoría
+  function eliminar() {
+    const { el: d, cerrar } = dialogo({
+      titulo: 'Eliminar habitante',
+      cuerpo: html`<p style="margin-top:0">Se borran los datos de <b>${p.nombre}</b>. No se puede deshacer.</p>
+        <div class="opciones-eliminar">
+          <button type="button" class="btn peligro" data-eliminar="0">Eliminar (registro errado o de prueba)</button>
+          <button type="button" class="btn peligro" data-eliminar="1">Suprimir por solicitud del titular (Ley 1581): no se podrá volver a registrar</button>
+        </div>`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button>`,
+    });
+    d.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-eliminar]');
+      if (!b) return;
+      const bloquear = b.dataset.eliminar === '1';
+      for (const x of $$('[data-eliminar]', d)) x.disabled = true;
+      try {
+        await api.del(bloquear ? `/api/personas/${id}` : `/api/personas/${id}?bloquear=0`);
+        cerrar();
+        aviso(bloquear ? 'Datos suprimidos' : 'Habitante eliminado');
+        sucio = false;
+        ir('/personas');
+      } catch (err) { avisoError(err); for (const x of $$('[data-eliminar]', d)) x.disabled = false; }
+    });
   }
 
   el.addEventListener('input', (e) => {
     if (!e.target.closest('#f-datos') || e.target.name?.startsWith('aut_') || e.target.matches('[data-buscar-lider]')) return;
     marcarSucio();
-    // Cambiar un documento existente (A y K) pide el motivo
+    // Cambiar un documento existente (A y K) ofrece escribir el motivo (opcional)
     if (e.target.name === 'cedula') {
       const nuevo = e.target.value.trim() !== String(p.cedula ?? '');
       const mot = $('[data-motivo-cedula]', el);
@@ -951,7 +1056,8 @@ export async function vistaFicha(el, { params, ir }) {
     for (const [k, val] of Object.entries(ahora)) {
       if (k.startsWith('et:') || AUXILIARES.includes(k) || !tocado(k)) continue;
       if (k.startsWith('extra.')) { extra[k.slice(6)] = val === '' ? null : val; continue; }
-      if (k.startsWith('sens_')) { if (val) (cuerpo.sensibles ||= {})[k.slice(5)] = val; continue; }
+      // «Borrar el dato» (-) va como null: el servidor lo borra
+      if (k.startsWith('sens_')) { if (val) (cuerpo.sensibles ||= {})[k.slice(5)] = val === '-' ? null : val; continue; }
       let v = val;
       if (typeof v === 'string') v = v.trim() === '' ? null : v.trim();
       if (NUMEROS.includes(k) && v != null) v = Number(v);
@@ -978,12 +1084,11 @@ export async function vistaFicha(el, { params, ir }) {
         delete base[k];
       }
     }
-    if ('cedula' in cuerpo && cuerpo.cedula) {
-      if (p.cedula) {
-        const motivo = ahora.motivo_cambio_cedula?.trim();
-        if (!motivo) return { error: 'Escriba el motivo del cambio de cédula' };
-        cuerpo.motivo_cambio_cedula = motivo;
-      }
+    // Cambiar o borrar una cédula existente (A y K): el motivo es opcional (sin él, la auditoría dice «Corrección del
+    // administrador»). Antes solo iba al cambiarla y borrarla daba un error
+    if ('cedula' in cuerpo && p.cedula) {
+      const motivo = ahora.motivo_cambio_cedula?.trim();
+      if (motivo) cuerpo.motivo_cambio_cedula = motivo;
     }
     const etAhora = $$('[data-et][aria-pressed="true"]', f).map((b) => Number(b.dataset.et));
     const etAntes = Object.entries(formInicial).filter(([k, val]) => k.startsWith('et:') && val === 'true').map(([k]) => Number(k.slice(3)));
@@ -1010,12 +1115,50 @@ export async function vistaFicha(el, { params, ir }) {
         aviso('Se conservaron los datos actuales');
         return false;
       }
+      // A y K: la cédula de otra ficha abre esa ficha o une las dos; la de alguien que pidió la supresión se usa solo
+      // si lo confirman (el titular volvió a autorizar)
+      if (adm && err instanceof ErrorApi && err.codigo === 'cedula_ocupada' && err.detalle?.id) return cedulaDeOtra(err.detalle, cuerpo);
+      if (adm && err instanceof ErrorApi && err.codigo === 'suprimida' && !cuerpo.forzar_suprimida) {
+        if (!await confirmar('Esta cédula es de una persona que pidió borrar sus datos (Ley 1581). Úsela solo si el titular volvió a autorizar. ¿Guardar?', { si: 'Guardar', peligro: true })) return false;
+        return guardarCambios({ ...cuerpo, forzar_suprimida: true });
+      }
       if (err instanceof ErrorApi && err.codigo === 'cedula_ocupada' && err.detalle?.id) aviso(`${err.message} (ficha ${err.detalle.id}${err.detalle.nombre ? ', ' + err.detalle.nombre : ''})`, 'error', 8000);
       else if (err instanceof ErrorApi && err.codigo === 'no_contactable') aviso(mensajeNoContactable(err), 'error', 8000);
       else if (err instanceof ErrorApi && err.detalle?.id) aviso(`${err.message} (ficha ${err.detalle.id})`, 'error', 6000);
       else avisoError(err);
       return false;
     }
+  }
+
+  // La cédula escrita es la actual de otra ficha: «Abrir esa ficha» o, si esta no tiene cédula (dos cédulas distintas
+  // no se unen), «Unir con esa ficha»: esta conserva sus datos y recibe la cédula y lo que le falte. Lo demás que se
+  // estaba guardando se guarda después de unir
+  async function cedulaDeOtra(o, cuerpo) {
+    const unible = !p.cedula;
+    const { el: d, cerrar, listo } = dialogo({
+      titulo: 'Cédula de otra ficha',
+      cuerpo: html`<p style="margin-top:0">Esa cédula ya es de <b>${o.nombre || 'otra persona'}</b>${o.lugar ? ` (${titulo(o.lugar)})` : ''}, ficha ${o.id}.</p>
+        ${unible ? html`<p class="sec">Si es la misma persona, una las dos fichas.</p>` : ''}`,
+      pie: html`<button class="btn" data-cerrar>Cancelar</button><button class="btn" data-abrir-otra>Abrir esa ficha</button>${unible ? html`<button class="btn oscuro" data-unir-otra>Unir con esa ficha</button>` : ''}`,
+    });
+    d.addEventListener('click', (e) => {
+      if (e.target.closest('[data-abrir-otra]')) cerrar('abrir');
+      else if (e.target.closest('[data-unir-otra]')) cerrar('unir');
+    });
+    const que = await listo;
+    if (que === 'abrir') { ir(`/personas/${o.id}`); return false; }
+    if (que !== 'unir') return false;
+    try {
+      p = await api.post(`/api/personas/${id}/fusionar`, { con_id: Number(o.id) });
+      aviso('Fichas unidas');
+      refrescarInsignias();
+    } catch (err) { avisoError(err); return false; }
+    const resto = { ...cuerpo, base: { ...(cuerpo.base || {}) } };
+    for (const k of ['cedula', 'motivo_cambio_cedula', 'forzar_suprimida']) { delete resto[k]; delete resto.base[k]; }
+    if (!Object.keys(resto.base).length) delete resto.base;
+    if (Object.keys(resto).some((k) => k !== 'base')) return guardarCambios(resto);
+    pintar({ conservar: false });
+    return true;
   }
 
   el.addEventListener('submit', async (e) => {
